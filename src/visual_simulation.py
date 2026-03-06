@@ -153,6 +153,7 @@ class VisualDogfightSimulation:
         self.intercept_time = None
         self.min_range = float('inf')
         self.result_text = ""
+        self._intercept_cooldown = 0.0
 
         # Flight logger
         self.logger = FlightLogger(
@@ -220,36 +221,36 @@ class VisualDogfightSimulation:
             cmd_yaw = action['yaw_rate']
 
         elif action['mode'] in ('track', 'engage'):
-            if self.use_fuzzy and self.kalman.initialized and not self.kalman.is_track_lost:
-                # ── FUZZY guidance ──
-                target_pos = self.kalman.position
-                rng = compute_range(self.blue.position, target_pos)
-                closing = compute_closing_velocity(
-                    self.blue.position, self.blue.velocity,
-                    target_pos, self.kalman.velocity
-                )
-                los = compute_los_angle(self.blue.position, target_pos)
-                bearing_err = wrap_angle(los - self.blue.yaw)
-
-                fz = self.fuzzy.compute(rng, closing, bearing_err)
-                cmd_vx = fz['speed']          # forward in body frame
-                cmd_yaw = fz['turn_rate']
-
-                # Altitude matching
-                alt_err = target_pos[2] - self.blue.position[2]
-                cmd_vz = np.clip(alt_err * 2.0, -D.BLUE_MAX_CLIMB, D.BLUE_MAX_CLIMB)
-
-            elif self.kalman.initialized and not self.kalman.is_track_lost:
-                # ── PN guidance (existing) ──
+            if self.kalman.initialized and not self.kalman.is_track_lost:
                 target_pos = self.kalman.position
                 target_vel = self.kalman.velocity
+
+                # ── PN computes the intercept velocity vector (lead-angle) ──
                 vel_cmd = self.pn.compute(
                     self.blue.position, self.blue.velocity,
                     target_pos, target_vel, self.dt
                 )
+
+                if self.use_fuzzy:
+                    # ── FUZZY modulates the speed magnitude ──
+                    rng = compute_range(self.blue.position, target_pos)
+                    closing = compute_closing_velocity(
+                        self.blue.position, self.blue.velocity,
+                        target_pos, target_vel
+                    )
+                    los = compute_los_angle(self.blue.position, target_pos)
+                    bearing_err = wrap_angle(los - self.blue.yaw)
+                    fz = self.fuzzy.compute(rng, closing, bearing_err)
+
+                    # Scale PN direction by fuzzy speed
+                    pn_speed = np.linalg.norm(vel_cmd)
+                    if pn_speed > 1e-6:
+                        vel_cmd = (vel_cmd / pn_speed) * fz['speed']
+
                 vel_body = inertial_to_body(vel_cmd, self.blue.yaw)
                 cmd_vx, cmd_vy, cmd_vz = vel_body
 
+                # Yaw control: IBVS if target visible, else point at Kalman estimate
                 if detection['visible']:
                     ibvs_cmd = self.ibvs.compute(detection, self.dt)
                     cmd_yaw = ibvs_cmd['yaw_rate']
@@ -259,7 +260,24 @@ class VisualDogfightSimulation:
                     cmd_yaw = np.clip(wrap_angle(desired - self.blue.yaw) * 2.0,
                                       -np.radians(60), np.radians(60))
             else:
-                cmd_yaw = self.fsm.search_yaw_rate
+                # Track lost — fly toward last known position while scanning
+                if self.kalman.initialized:
+                    last_pos = self.kalman.position
+                    direction = last_pos - self.blue.position
+                    dist = np.linalg.norm(direction)
+                    if dist > 1.0:
+                        vel_cmd = (direction / dist) * D.PURSUIT_SPEED
+                        vel_body = inertial_to_body(vel_cmd, self.blue.yaw)
+                        cmd_vx, cmd_vy, cmd_vz = vel_body
+                        desired = np.arctan2(direction[1], direction[0])
+                        cmd_yaw = np.clip(wrap_angle(desired - self.blue.yaw) * 2.0,
+                                          -np.radians(60), np.radians(60))
+                    else:
+                        cmd_yaw = self.fsm.search_yaw_rate
+                        cmd_vx = D.PURSUIT_SPEED * 0.5
+                else:
+                    cmd_yaw = self.fsm.search_yaw_rate
+                    cmd_vx = D.PURSUIT_SPEED * 0.5
 
         elif action['mode'] == 'rtl':
             direction = self.blue.home_position - self.blue.position
@@ -280,16 +298,23 @@ class VisualDogfightSimulation:
         if len(self.red_trail) > self.trail_max:
             self.red_trail.pop(0)
 
-        # ── Intercept check ──
+        # ── Intercept check (allow multiple with cooldown) ──
         rng = compute_range(self.blue.position, self.red.position)
         if rng < self.min_range:
             self.min_range = rng
-        if rng < self.fsm.kill_radius and not self.intercept_achieved:
-            self.intercept_achieved = True
-            self.intercept_time = self.time
+
+        intercept_cooldown = getattr(self, '_intercept_cooldown', 0.0)
+        if rng < self.fsm.kill_radius and intercept_cooldown <= 0.0:
+            if not self.intercept_achieved:
+                self.intercept_achieved = True
+                self.intercept_time = self.time
+            self._intercept_cooldown = 10.0  # 10s cooldown between logged intercepts
             self.logger.log_intercept(
                 self.time, rng, self.blue.position, self.red.position
             )
+        # Decrement cooldown
+        if intercept_cooldown > 0.0:
+            self._intercept_cooldown = intercept_cooldown - self.dt
 
         # ── Flight Logger tick ──
         guidance_mode = 'fuzzy' if self.use_fuzzy else action['mode']

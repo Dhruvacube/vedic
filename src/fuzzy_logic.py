@@ -110,9 +110,9 @@ class FuzzyDefenderController:
 
         # --- OUTPUT variables ---
         self.speed_var = FuzzyVariable('pursuit_speed', 0, max_speed)
-        self.speed_var.add_term('slow',   lambda x: trapmf(x, 0, 0, 3, 6))
-        self.speed_var.add_term('medium', lambda x: trimf(x, 4, 8, 12))
-        self.speed_var.add_term('fast',   lambda x: trapmf(x, 10, 13, max_speed, max_speed))
+        self.speed_var.add_term('slow',   lambda x: trapmf(x, 0, 0, 4, 8))
+        self.speed_var.add_term('medium', lambda x: trimf(x, 6, 12, 18))
+        self.speed_var.add_term('fast',   lambda x: trapmf(x, 14, 18, max_speed, max_speed))
 
         self.turn_var = FuzzyVariable('turn_rate', -max_yaw_rate, max_yaw_rate)
         self.turn_var.add_term('hard_left',  lambda x: trapmf(x, -max_yaw_rate, -max_yaw_rate, -1.0, -0.3))
@@ -135,25 +135,25 @@ class FuzzyDefenderController:
             ('far', None,        'right',     None,     'soft_right'),
             ('far', None,        'hard_right',None,     'hard_right'),
 
-            # ── Medium range: balanced pursuit ──
+            # ── Medium range: stay aggressive ──
             ('medium', 'diverging', None,       'fast',   None),
-            ('medium', 'steady',    None,       'medium', None),
+            ('medium', 'steady',    None,       'fast',   None),
             ('medium', 'closing',   None,       'medium', None),
-            ('medium', None,        'hard_left','medium', 'hard_left'),
-            ('medium', None,        'left',     'medium', 'soft_left'),
-            ('medium', None,        'center',   'medium', 'straight'),
-            ('medium', None,        'right',    'medium', 'soft_right'),
-            ('medium', None,        'hard_right','medium','hard_right'),
+            ('medium', None,        'hard_left','fast',   'hard_left'),
+            ('medium', None,        'left',     'fast',   'soft_left'),
+            ('medium', None,        'center',   'fast',   'straight'),
+            ('medium', None,        'right',    'fast',   'soft_right'),
+            ('medium', None,        'hard_right','fast',  'hard_right'),
 
-            # ── Close range: slow down, fine corrections ──
-            ('close', 'diverging', None,       'medium', None),
-            ('close', 'steady',    None,       'slow',   None),
-            ('close', 'closing',   None,       'slow',   None),
-            ('close', None,        'hard_left','slow',   'hard_left'),
-            ('close', None,        'left',     'slow',   'soft_left'),
-            ('close', None,        'center',   'slow',   'straight'),
-            ('close', None,        'right',    'slow',   'soft_right'),
-            ('close', None,        'hard_right','slow',  'hard_right'),
+            # ── Close range: GO FAST for the kill ──
+            ('close', 'diverging', None,       'fast',   None),
+            ('close', 'steady',    None,       'fast',   None),
+            ('close', 'closing',   None,       'medium', None),
+            ('close', None,        'hard_left','fast',   'hard_left'),
+            ('close', None,        'left',     'fast',   'soft_left'),
+            ('close', None,        'center',   'fast',   'straight'),
+            ('close', None,        'right',    'fast',   'soft_right'),
+            ('close', None,        'hard_right','fast',  'hard_right'),
         ]
 
     # ────────────── Inference ──────────────
