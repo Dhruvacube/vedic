@@ -48,20 +48,20 @@ function results = run_single(pattern, do_plot)
     cfg.max_time = 90;          % Max simulation time (s)
     cfg.blue_start = [0; 0; 0]; % Blue start position (NED, ground)
     cfg.red_start = [80; 30; -20]; % Red start position (NED)
-    cfg.blue_max_speed = 15;    % m/s
-    cfg.blue_max_climb = 5;     % m/s
-    cfg.blue_max_yaw_rate = deg2rad(90); % rad/s
-    cfg.response_time = 0.3;    % First-order lag time constant
-    cfg.drag = 0.1;             % Aerodynamic drag
+    cfg.blue_max_speed = 20;    % m/s
+    cfg.blue_max_climb = 8;     % m/s
+    cfg.blue_max_yaw_rate = deg2rad(180); % rad/s
+    cfg.response_time = 0.10;   % First-order lag time constant
+    cfg.drag = 0.02;            % Aerodynamic drag
     cfg.tactical_alt = 20;      % Takeoff target altitude (m)
     cfg.red_speed = 6;          % Target speed (m/s)
     cfg.pattern_radius = 40;    % Target pattern radius (m)
-    cfg.nav_constant = 4.0;     % PN navigation constant N
-    cfg.pursuit_speed = 12;     % PN pursuit speed (m/s)
-    cfg.max_accel = 8;          % Max lateral acceleration
-    cfg.kill_radius = 8;        % Intercept trigger distance (m)
-    cfg.search_yaw_rate = deg2rad(20); % Search scan rate
-    cfg.target_lost_timeout = 2.0; % Seconds before reverting to search
+    cfg.nav_constant = 5.0;     % PN navigation constant N
+    cfg.pursuit_speed = 15;     % PN pursuit speed (m/s)
+    cfg.max_accel = 15;         % Max lateral acceleration
+    cfg.kill_radius = 5;        % Intercept trigger distance (m)
+    cfg.search_yaw_rate = deg2rad(60); % Search scan rate
+    cfg.target_lost_timeout = 1.0; % Seconds before reverting to search
     cfg.geofence_radius = 500;  % Geofence (m)
     cfg.persistence_frames = 2; % Consecutive detections to confirm
     
@@ -87,7 +87,7 @@ function results = run_single(pattern, do_plot)
     
     % Subsystems
     kf = KalmanFilter3D(cfg.dt);
-    pid_yaw = PIDController(1.8, 0.05, 0.4, -deg2rad(60), deg2rad(60), 10, 0.2);
+    pid_yaw = PIDController(2.5, 0.05, 0.4, -deg2rad(90), deg2rad(90), 10, 0.2);
     
     % FSM state: 1=IDLE, 2=TAKEOFF, 3=SEARCH, 4=TRACK, 5=ENGAGE, 6=RTL, 7=COMPLETE
     STATE_IDLE=1; STATE_TAKEOFF=2; STATE_SEARCH=3; STATE_TRACK=4;
@@ -205,8 +205,13 @@ function results = run_single(pattern, do_plot)
                 
             case STATE_ENGAGE
                 engage_timer = engage_timer + cfg.dt;
-                if engage_timer > 1.0
-                    fsm_state = STATE_SEARCH;
+                if engage_timer > 5.0
+                    % Smart re-tracking: go to TRACK if target visible
+                    if detection.visible
+                        fsm_state = STATE_TRACK;
+                    else
+                        fsm_state = STATE_SEARCH;
+                    end
                     engage_timer = 0;
                 end
                 
@@ -441,7 +446,7 @@ function plot_results(log, results, pattern)
     % --- Range vs Time ---
     subplot(2,3,3);
     plot(log.time, log.range, 'k-', 'LineWidth', 1.5); hold on;
-    yline(8, 'r--', 'Kill Radius', 'LineWidth', 1);
+    yline(5, 'r--', 'Kill Radius', 'LineWidth', 1);
     if results.intercept
         xline(results.intercept_time, 'g:', ...
               sprintf('Intercept t=%.1fs', results.intercept_time), 'LineWidth', 1.5);

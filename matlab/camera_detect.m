@@ -15,12 +15,12 @@ function detection = camera_detect(rel_body, params)
     if nargin < 2
         params.image_width = 1280;
         params.image_height = 720;
-        params.fov_h = deg2rad(70);
+        params.fov_h = deg2rad(110);
         params.target_width = 1.0;  % meters (Group 1-2 UAS)
         params.pixel_noise_std = 3.0;
         params.detection_prob = 0.95;
-        params.min_detection_px = 4;
-        params.max_det_range = 300;
+        params.min_detection_px = 2;
+        params.max_det_range = 500;
     end
     
     % Focal length from FOV

@@ -22,6 +22,7 @@ from .utils import (
     compute_los_angle, compute_los_elevation, compute_range,
     compute_closing_velocity, compute_los_rate, wrap_angle, clamp
 )
+from . import defaults as D
 
 
 class PurePursuitGuidance:
@@ -77,9 +78,9 @@ class ProportionalNavigation:
     Where N is the navigation constant (3-5 for UAVs).
     """
     
-    def __init__(self, nav_constant: float = 5.0, 
-                 pursuit_speed: float = 15.0,
-                 max_accel: float = 15.0):
+    def __init__(self, nav_constant: float = D.NAV_CONSTANT, 
+                 pursuit_speed: float = D.PURSUIT_SPEED,
+                 max_accel: float = D.MAX_ACCEL):
         """
         Args:
             nav_constant: N, the navigation gain (3-5 typical for UAVs)
@@ -140,7 +141,7 @@ class ProportionalNavigation:
         
         # Overall speed limiting (no slowdown near target — kinetic intercept)
         speed = np.sqrt(vx_cmd**2 + vy_cmd**2 + vz_cmd**2)
-        max_speed = self.pursuit_speed * 2.0
+        max_speed = self.pursuit_speed * D.SPEED_CAP_MULTIPLIER
         if speed > max_speed:
             scale = max_speed / speed
             vx_cmd *= scale
@@ -166,9 +167,9 @@ class AugmentedProportionalNavigation(ProportionalNavigation):
     a_cmd = N * V_c * lambda_dot + (N/2) * a_target_normal
     """
     
-    def __init__(self, nav_constant: float = 5.0,
-                 pursuit_speed: float = 15.0,
-                 max_accel: float = 15.0):
+    def __init__(self, nav_constant: float = D.NAV_CONSTANT,
+                 pursuit_speed: float = D.PURSUIT_SPEED,
+                 max_accel: float = D.MAX_ACCEL):
         super().__init__(nav_constant, pursuit_speed, max_accel)
         self._prev_target_vel = None
     

@@ -17,9 +17,9 @@ function vel_cmd = proportional_navigation(pursuer_pos, pursuer_vel, target_pos,
 %
 % Reference: Section 4.1.2 of the research document.
 
-    if nargin < 6, N = 4.0; end
-    if nargin < 7, pursuit_speed = 12.0; end
-    if nargin < 8, max_accel = 8.0; end
+    if nargin < 6, N = 5.0; end
+    if nargin < 7, pursuit_speed = 15.0; end
+    if nargin < 8, max_accel = 15.0; end
     
     pursuer_pos = pursuer_pos(:);
     pursuer_vel = pursuer_vel(:);
@@ -76,17 +76,9 @@ function vel_cmd = proportional_navigation(pursuer_pos, pursuer_vel, target_pos,
     vy_cmd = pursuit_speed * sin(los_az) + a_lateral * cos(los_az) * dt;
     vz_cmd = -a_vertical * dt;  % NED
     
-    % Range-based speed adjustment
-    rng_3d = norm(rel_pos);
-    if rng_3d < 10
-        speed_factor = max(0.5, rng_3d / 10);
-        vx_cmd = vx_cmd * speed_factor;
-        vy_cmd = vy_cmd * speed_factor;
-    end
-    
-    % Speed limiting
+    % Speed limiting (no slowdown near target — kinetic intercept)
     speed = sqrt(vx_cmd^2 + vy_cmd^2 + vz_cmd^2);
-    max_speed = pursuit_speed * 1.5;
+    max_speed = pursuit_speed * 2.0;
     if speed > max_speed
         scale = max_speed / speed;
         vx_cmd = vx_cmd * scale;

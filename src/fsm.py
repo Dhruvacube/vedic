@@ -12,6 +12,7 @@ Transitions are deterministic and fully traceable (Sec 5.1).
 """
 
 import numpy as np
+from . import defaults as D
 from enum import Enum, auto
 
 
@@ -56,15 +57,15 @@ class DogfightFSM:
         
         # Default configuration
         cfg = config or {}
-        self.tactical_altitude = cfg.get('tactical_altitude', 20.0)  # meters AGL
+        self.tactical_altitude = cfg.get('tactical_altitude', D.TACTICAL_ALTITUDE)  # meters AGL
         self.altitude_tolerance = cfg.get('altitude_tolerance', 0.5)  # meters
         self.detection_threshold = cfg.get('detection_threshold', 0.7)
-        self.search_yaw_rate = cfg.get('search_yaw_rate', np.radians(60))  # 60 deg/s
-        self.target_lost_timeout = cfg.get('target_lost_timeout', 1.0)  # seconds
-        self.kill_radius = cfg.get('kill_radius', 5.0)  # meters
-        self.persistence_frames = cfg.get('persistence_frames', 2)  # consecutive detections
-        self.geofence_radius = cfg.get('geofence_radius', 500.0)  # meters
-        self.max_altitude = cfg.get('max_altitude', 50.0)  # meters
+        self.search_yaw_rate = cfg.get('search_yaw_rate', D.SEARCH_YAW_RATE)
+        self.target_lost_timeout = cfg.get('target_lost_timeout', D.TARGET_LOST_TIMEOUT)
+        self.kill_radius = cfg.get('kill_radius', D.KILL_RADIUS)
+        self.persistence_frames = cfg.get('persistence_frames', D.PERSISTENCE_FRAMES)
+        self.geofence_radius = cfg.get('geofence_radius', D.GEOFENCE_RADIUS)
+        self.max_altitude = cfg.get('max_altitude', D.MAX_ALTITUDE)
         self.min_battery = cfg.get('min_battery', 20.0)  # percent
         
         # Tracking timers
@@ -72,7 +73,7 @@ class DogfightFSM:
         self.target_lost_timer = 0.0
         self.detection_count = 0  # Persistence filter counter
         self.engage_timer = 0.0
-        self.engage_duration = 5.0  # Seconds to hold engage state
+        self.engage_duration = D.ENGAGE_DURATION  # Seconds to hold engage state
         
         # Telemetry log
         self.state_history = []

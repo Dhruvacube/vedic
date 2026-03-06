@@ -18,6 +18,7 @@ and integrates with the existing guidance pipeline.
 """
 
 import numpy as np
+from . import defaults as D
 
 
 # ──────────────────────────────────────────────────
@@ -85,7 +86,7 @@ class FuzzyDefenderController:
     Replaces / augments PN guidance with a human-interpretable rule base.
     """
 
-    def __init__(self, max_speed: float = 15.0, max_yaw_rate: float = 1.57):
+    def __init__(self, max_speed: float = D.FUZZY_MAX_SPEED, max_yaw_rate: float = D.FUZZY_MAX_YAW_RATE):
         self.max_speed = max_speed
         self.max_yaw_rate = max_yaw_rate   # ~90 deg/s
 

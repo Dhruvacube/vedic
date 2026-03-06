@@ -32,6 +32,7 @@ from src.guidance import ProportionalNavigation, PurePursuitGuidance, AugmentedP
 from src.visual_servoing import VisualServoController
 from src.fuzzy_logic import FuzzyDefenderController
 from src.flight_logger import FlightLogger
+from src import defaults as D
 from src.utils import (compute_range, body_to_inertial, inertial_to_body,
                        wrap_angle, compute_closing_velocity, compute_los_angle)
 
@@ -106,9 +107,9 @@ class VisualDogfightSimulation:
         self.blue = DroneDynamics(
             initial_pos=blue_start,
             initial_yaw=0.0,
-            max_speed=cfg.get('blue_max_speed', 20.0),
-            max_climb_rate=8.0,
-            response_time=0.10
+            max_speed=cfg.get('blue_max_speed', D.BLUE_MAX_SPEED),
+            max_climb_rate=D.BLUE_MAX_CLIMB,
+            response_time=D.BLUE_RESPONSE_TIME
         )
 
         # ── Red Team (Target) ──
@@ -128,15 +129,15 @@ class VisualDogfightSimulation:
         )
         self.kalman = KalmanFilter3D(dt=self.dt)
         self.pn = AugmentedProportionalNavigation(
-            nav_constant=cfg.get('nav_constant', 5.0),
-            pursuit_speed=cfg.get('pursuit_speed', 15.0)
+            nav_constant=cfg.get('nav_constant', D.NAV_CONSTANT),
+            pursuit_speed=cfg.get('pursuit_speed', D.PURSUIT_SPEED)
         )
         self.pp = PurePursuitGuidance(
-            pursuit_speed=cfg.get('pursuit_speed', 15.0)
+            pursuit_speed=cfg.get('pursuit_speed', D.PURSUIT_SPEED)
         )
         self.ibvs = VisualServoController()
         self.fuzzy = FuzzyDefenderController(
-            max_speed=cfg.get('blue_max_speed', 15.0)
+            max_speed=cfg.get('blue_max_speed', D.FUZZY_MAX_SPEED)
         )
 
         # Geofence
@@ -236,7 +237,7 @@ class VisualDogfightSimulation:
 
                 # Altitude matching
                 alt_err = target_pos[2] - self.blue.position[2]
-                cmd_vz = np.clip(alt_err * 2.0, -5.0, 5.0)
+                cmd_vz = np.clip(alt_err * 2.0, -D.BLUE_MAX_CLIMB, D.BLUE_MAX_CLIMB)
 
             elif self.kalman.initialized and not self.kalman.is_track_lost:
                 # ── PN guidance (existing) ──

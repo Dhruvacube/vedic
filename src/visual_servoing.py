@@ -15,6 +15,7 @@ Uses "Look-and-Move" architecture: decoupled PID on each axis.
 import numpy as np
 from .pid_controller import PIDController
 from .utils import clamp
+from . import defaults as D
 
 
 class VisualServoController:
@@ -28,9 +29,9 @@ class VisualServoController:
     def __init__(self):
         # Yaw axis PID: err_x -> yaw_rate (rad/s)
         self.pid_yaw = PIDController(
-            kp=2.5, ki=0.05, kd=0.4,
-            output_min=-np.radians(90),
-            output_max=np.radians(90),
+            kp=D.IBVS_YAW_KP, ki=D.IBVS_YAW_KI, kd=D.IBVS_YAW_KD,
+            output_min=-D.IBVS_YAW_LIMIT,
+            output_max=D.IBVS_YAW_LIMIT,
             derivative_filter_coeff=0.2
         )
         
@@ -44,10 +45,10 @@ class VisualServoController:
         )
         
         # Forward velocity: based on range estimate
-        self.pursuit_speed = 15.0       # Base forward speed (m/s)
-        self.min_speed = 5.0            # Minimum approach speed
-        self.engage_range = 5.0         # Kill radius (meters)
-        self.max_range = 150.0          # Max tracking range
+        self.pursuit_speed = D.IBVS_PURSUIT_SPEED
+        self.min_speed = D.IBVS_MIN_SPEED
+        self.engage_range = D.IBVS_ENGAGE_RANGE
+        self.max_range = D.IBVS_MAX_RANGE
         self.desired_range = 3.0        # Desired intercept range
     
     def compute(self, detection: dict, dt: float) -> dict:

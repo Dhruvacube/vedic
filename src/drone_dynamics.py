@@ -12,6 +12,7 @@ We model the "outer loop" dynamics relevant to the dogfight.
 
 import numpy as np
 from .utils import wrap_angle, body_to_inertial
+from . import defaults as D
 
 
 class DroneDynamics:
@@ -26,11 +27,11 @@ class DroneDynamics:
     def __init__(self, 
                  initial_pos: np.ndarray = None,
                  initial_yaw: float = 0.0,
-                 max_speed: float = 20.0,
-                 max_climb_rate: float = 8.0,
-                 max_yaw_rate: float = np.radians(180),
-                 response_time: float = 0.10,
-                 drag_coefficient: float = 0.02):
+                 max_speed: float = D.BLUE_MAX_SPEED,
+                 max_climb_rate: float = D.BLUE_MAX_CLIMB,
+                 max_yaw_rate: float = D.BLUE_MAX_YAW_RATE,
+                 response_time: float = D.BLUE_RESPONSE_TIME,
+                 drag_coefficient: float = D.BLUE_DRAG_COEFFICIENT):
         """
         Args:
             initial_pos: [x, y, z] in NED (z negative = altitude)

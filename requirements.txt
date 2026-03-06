@@ -1,0 +1,4 @@
+# Core dependencies for the Drone Dogfight simulation
+numpy>=2.0
+matplotlib>=3.8
+pygame>=2.5

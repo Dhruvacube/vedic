@@ -10,6 +10,7 @@ Reference: Section 3.1.1
 
 import numpy as np
 from .utils import clamp
+from . import defaults as D
 
 
 class CameraModel:
@@ -21,9 +22,9 @@ class CameraModel:
     """
     
     def __init__(self, 
-                 image_width: int = 1280,
-                 image_height: int = 720,
-                 fov_horizontal: float = 110.0,
+                 image_width: int = D.CAMERA_IMAGE_WIDTH,
+                 image_height: int = D.CAMERA_IMAGE_HEIGHT,
+                 fov_horizontal: float = D.CAMERA_FOV_H,
                  target_physical_width: float = 1.0):
         """
         Args:
@@ -52,10 +53,10 @@ class CameraModel:
         self.cy = image_height / 2.0
         
         # Detection noise parameters
-        self.pixel_noise_std = 3.0  # pixels
-        self.detection_probability = 0.95  # per-frame detection rate
-        self.min_detection_pixels = 2  # Minimum bbox size for detection
-        self.max_detection_range = 500.0  # Maximum detection range in meters
+        self.pixel_noise_std = D.CAMERA_PIXEL_NOISE
+        self.detection_probability = D.CAMERA_DETECTION_PROB
+        self.min_detection_pixels = D.CAMERA_MIN_PIXELS
+        self.max_detection_range = D.CAMERA_MAX_RANGE
     
     def project_to_image(self, relative_pos_body: np.ndarray) -> dict:
         """
