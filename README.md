@@ -188,16 +188,16 @@ The straight pattern miss is geometric: the target starts 80m away and flies dir
 │  ┌─────────┐    ┌─────────┐    ┌─────────┐    ┌─────────┐  │
 │  │ OBSERVE │───▶│ ORIENT  │───▶│ DECIDE  │───▶│   ACT   │  │
 │  │         │    │         │    │         │    │         │  │
-│  │ Camera  │    │ Kalman  │    │  FSM    │    │PN / APN │  │
-│  │ Model   │    │ Filter  │    │         │    │ Fuzzy   │  │
-│  │ (pinhole│    │ (3D,    │    │ 7-state │    │ IBVS    │  │
-│  │  + noise│    │  const- │    │ determ- │    │ PID     │  │
-│  │  + FOV) │    │  vel)   │    │ inistic │    │         │  │
+│  │  Omni   │    │ Internal│    │  FSM    │    │  VEDIC  │  │
+│  │ Sensor  │    │ Accel + │    │         │    │Intercept│  │
+│  │ (360°,  │    │  Turn   │    │ 7-state │    │  Point  │  │
+│  │  GPS-   │    │  Rate   │    │ determ- │    │Corridor │  │
+│  │  denied)│    │  Est.   │    │ inistic │    │  Denial │  │
 │  └─────────┘    └─────────┘    └─────────┘    └─────────┘  │
 │       │                                            │        │
 │       ▼                                            ▼        │
 │  ┌──────────────────────────────────────────────────────┐   │
-│  │              DRONE DYNAMICS (6DOF)                   │   │
+│  │      DRONE DYNAMICS (3DOF simple / 6DOF full)        │   │
 │  │  Blue: 12-state rigid body with motor mixing         │   │
 │  │        [pos, vel, roll, pitch, yaw, p, q, r]         │   │
 │  │        Attitude PID → Motor Mixer → Rigid Body       │   │
@@ -557,15 +557,67 @@ drone dogfight/
 │   ├── guidance.py              # PP, PN, Augmented PN guidance
 │   ├── fuzzy_logic.py           # Mamdani fuzzy inference controller
 │   ├── visual_servoing.py       # IBVS visual servoing
-│   ├── pid_controller.py        # PID with anti-windup
 │   ├── defaults.py              # Default constants
 │   ├── utils.py                 # Math utilities
 │   ├── flight_logger.py         # CSV + JSON flight data logger
 │   ├── visual_simulation.py     # 2D Pygame renderer
-│   └── visual_simulation_3d.py  # 3D OpenGL renderer ⭐ NEW
-├── matlab/                      # MATLAB reference implementation
+│   └── visual_simulation_3d.py  # 3D OpenGL renderer
+├── matlab/                      # MATLAB implementation
+│   ├── vedic/                   # VEDIC algorithm module
+│   │   ├── vedic_config.m       #   Config struct (matches Python VEDICConfig)
+│   │   ├── vedic_compute.m      #   Core intercept controller
+│   │   └── omni_sensor.m        #   Omnidirectional sensor
+│   ├── dynamics/                # Drone dynamics module
+│   │   └── simple_dynamics.m    #   3DOF dynamics with altitude floor
+│   ├── run_dogfight.m           # Main entry point
+│   ├── run_terminal.m           # Terminal sim (text + flight logs)
+│   ├── run_2d.m                 # 2D top-down visualization
+│   ├── run_3d.m                 # 3D full visualization
+│   ├── sim_core.m               # Shared simulation engine
+│   ├── fsm_update.m             # FSM function
+│   ├── save_flight_log.m        # Flight log saver (CSV/JSON)
+│   ├── target_update.m          # Target flight patterns
+│   └── wrap_angle.m             # Angle utility
+├── flight_logs/                 # Auto-generated flight logs
 └── env/                         # Python virtual environment
 ```
+
+---
+
+## MATLAB Implementation
+
+The MATLAB implementation mirrors the Python structure with identical VEDIC algorithm:
+
+### Running MATLAB Simulations
+
+```matlab
+% Main entry point (add matlab/ to MATLAB path first)
+cd matlab
+
+% Terminal simulation (text output + flight logs)
+run_dogfight('figure8', 'terminal')
+run_dogfight('evasive', 'terminal')
+run_dogfight('all', 'terminal')    % Batch test all patterns
+
+% 2D top-down visualization
+run_dogfight('circle', '2d')
+
+% 3D full visualization (default)
+run_dogfight('figure8')            % Defaults to 3D
+run_dogfight('evasive', '3d')
+
+% Or call runners directly
+run_terminal('all')                % Batch test
+run_2d('figure8')                  % 2D view
+run_3d('evasive')                  % 3D view
+```
+
+### MATLAB Flight Logs
+
+All MATLAB simulation modes save flight logs to `flight_logs/` in the same format as Python:
+- `telemetry.csv` — Per-tick telemetry data
+- `events.json` — Intercept and state transition events
+- `summary.json` — Mission summary
 
 ---
 
@@ -576,12 +628,6 @@ This project is based on the research document:
 
 Key referenced sections:
 - **§ 2.1** — System loop rate and timing architecture
-- **§ 3.1.1** — Pinhole camera model and monocular range estimation
-- **§ 3.3** — Kalman filter design and coasting behavior
-- **§ 4.1.1** — Pure Pursuit guidance
-- **§ 4.1.2** — Proportional Navigation guidance law
-- **§ 4.2** — Image-Based Visual Servoing (IBVS)
-- **§ 4.3** — PID controller tuning
 - **§ 5.1** — FSM design and traceability
 - **§ 5.2** — State definitions and transitions
 - **§ 8.1** — Batch scenario testing and validation
