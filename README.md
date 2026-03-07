@@ -520,20 +520,133 @@ cfg = DroneConfig.from_json('my_drone.json')
 
 ## MATLAB Reference
 
-The `matlab/` directory contains an equivalent MATLAB/Simulink implementation used during early prototyping:
+The `matlab/` directory contains an equivalent MATLAB implementation with the VEDIC algorithm:
 
 | File | Description |
 |------|-------------|
-| `run_dogfight.m` | Main simulation script (equivalent to `main.py`) |
-| `KalmanFilter3D.m` | Kalman filter class |
-| `PIDController.m` | PID controller class |
-| `proportional_navigation.m` | PN guidance law |
-| `camera_detect.m` | Camera detection simulation |
-| `target_update.m` | Target drone dynamics |
-| `body_to_inertial.m` | Frame transform |
-| `inertial_to_body.m` | Frame transform |
-| `rotation_matrix_z.m` | Yaw rotation matrix |
+| `vedic/vedic_config.m` | VEDIC configuration struct (matches Python `VEDICConfig`) |
+| `vedic/vedic_compute.m` | Core VEDIC intercept controller |
+| `vedic/omni_sensor.m` | Omnidirectional sensor (GPS-denied) |
+| `dynamics/simple_dynamics.m` | 3DOF drone dynamics with altitude floor |
+| `sim_core.m` | Shared simulation engine (OODA loop) |
+| `fsm_update.m` | 7-state Finite State Machine |
+| `target_update.m` | Target flight patterns (figure8, circle, evasive, etc.) |
+| `run_dogfight.m` | Main entry point |
+| `run_terminal.m` | Terminal sim (text + flight logs) |
+| `run_2d.m` | 2D top-down visualization |
+| `run_3d.m` | 3D full visualization |
+| `save_flight_log.m` | Flight log saver (CSV/JSON) |
 | `wrap_angle.m` | Angle wrapping utility |
+
+### Running MATLAB Simulations
+
+```matlab
+cd matlab
+
+% Terminal simulation
+run_dogfight('figure8', 'terminal')
+run_dogfight('all', 'terminal')    % Batch test all patterns
+
+% 2D / 3D visualization
+run_dogfight('circle', '2d')
+run_dogfight('evasive', '3d')
+```
+
+---
+
+## Simulink Implementation ⭐ NEW
+
+The `matlab/simulink/` directory contains **two Simulink model versions** of the VEDIC algorithm, both built programmatically and using **Stateflow** for the FSM:
+
+### Version A: MATLAB Function Blocks (`simulink/mfcn/`)
+
+Uses MATLAB Function blocks that wrap the existing `.m` files (`vedic_compute.m`, `omni_sensor.m`, `target_update.m`, `simple_dynamics.m`). Algorithm logic stays in sync with the script-based simulation.
+
+**Build and Run:**
+
+```matlab
+cd('matlab/simulink/mfcn')
+build_vedic_simulink_mfcn;        % Auto-inits workspace + builds vedic_dogfight_mfcn.slx
+sim('vedic_dogfight_mfcn');       % Or press Play in Simulink
+```
+
+### Version B: Pure Simulink Blocks (`simulink/pure/`)
+
+Uses **only native Simulink blocks** (Sum, Gain, Product, Sqrt, Saturation, Switch, Discrete Transfer Function, etc.) — no MATLAB Function blocks, no `.m` file dependencies. The entire VEDIC algorithm is visible in the block diagram for researchers to inspect and modify visually.
+
+**Build and Run:**
+
+```matlab
+cd('matlab/simulink/pure')
+build_vedic_simulink;             % Auto-inits workspace + builds vedic_dogfight.slx
+sim('vedic_dogfight');            % Or press Play in Simulink
+```
+
+### Changing Target Pattern
+
+```matlab
+pattern = 'evasive';              % Set BEFORE calling init
+vedic_simulink_init;              % Reloads workspace with new pattern
+% Then sim() or press Play
+```
+
+Available patterns: `figure8` (default), `circle`, `straight`, `evasive`, `random`
+
+### Simulink Model Architecture
+
+Both models implement the same OODA loop:
+
+```
+Clock ──▶ Target Trajectory ──▶ Omni Sensor ──▶ Stateflow FSM
+                │                     │               │
+                │                     │               ▼
+                │                     │         VEDIC Guidance
+                │                     │               │
+                ▼                     │               ▼
+            Intercept ◀──────── Drone Dynamics ◀──────┘
+            Detection                 │
+                                      ▼
+                              Scopes & Logging
+```
+
+### Stateflow FSM
+
+The FSM is a Stateflow chart with 6 active states and visual state transitions:
+
+```
+Takeoff ──▶ Search ──▶ Track ──▶ Engage
+  │           ▲   ◀────┘          │  │
+  │           └───────────────────┘  │
+  │                                  │
+  └──────▶ RTL ──▶ Complete ◀────────┘
+          (geofence / battery)
+```
+
+### Scopes & Logging
+
+Both models include:
+- **Range Scope** — blue↔red range over time
+- **Altitude Scope** — blue drone altitude AGL
+- **FSM Scope** — state transitions timeline (integer codes 2–7)
+- **Velocity Scope** (Version A) — velocity commands [vN, vE, vD]
+- **To Workspace** — `sim_range`, `sim_blue_pos`, `sim_red_pos`, `sim_fsm` timeseries
+- **Stop Simulation** — auto-stops when range < kill_radius (intercept achieved)
+
+### Simulink File Reference
+
+| File | Description |
+|------|-------------|
+| `simulink/vedic_simulink_init.m` | Shared workspace initialization (loads `vedic_config()`) |
+| `simulink/mfcn/build_vedic_simulink_mfcn.m` | Builds Version A model programmatically |
+| `simulink/pure/build_vedic_simulink.m` | Builds Version B model programmatically |
+| `simulink/mfcn/vedic_dogfight_mfcn.slx` | Generated Version A model (after build) |
+| `simulink/pure/vedic_dogfight.slx` | Generated Version B model (after build) |
+
+### Prerequisites
+
+- MATLAB R2021a or later
+- Simulink
+- Stateflow
 
 ---
 
@@ -541,45 +654,57 @@ The `matlab/` directory contains an equivalent MATLAB/Simulink implementation us
 
 ```
 drone dogfight/
-├── main.py                      # Headless simulation (Matplotlib plots)
-├── visual_sim.py                # 2D visual simulation entry point
-├── visual_sim_3d.py             # 3D visual simulation entry point ⭐ NEW
-├── requirements.txt             # Python dependencies
+├── main.py                          # Headless simulation (Matplotlib plots)
+├── visual_sim.py                    # 2D visual simulation entry point
+├── visual_sim_3d.py                 # 3D visual simulation entry point
+├── requirements.txt                 # Python dependencies
 ├── src/
 │   ├── __init__.py
-│   ├── engine_config.py         # Centralized DroneConfig dataclass ⭐ NEW
-│   ├── drone_dynamics_6dof.py   # 6DOF rigid-body dynamics ⭐ NEW
-│   ├── drone_dynamics.py        # Legacy 3DOF dynamics + Red target
-│   ├── simulation.py            # Core simulation engine (OODA loop)
-│   ├── fsm.py                   # 7-state Finite State Machine
-│   ├── camera_model.py          # Pinhole camera + range estimation
-│   ├── kalman_filter.py         # 3D linear Kalman filter
-│   ├── guidance.py              # PP, PN, Augmented PN guidance
-│   ├── fuzzy_logic.py           # Mamdani fuzzy inference controller
-│   ├── visual_servoing.py       # IBVS visual servoing
-│   ├── defaults.py              # Default constants
-│   ├── utils.py                 # Math utilities
-│   ├── flight_logger.py         # CSV + JSON flight data logger
-│   ├── visual_simulation.py     # 2D Pygame renderer
-│   └── visual_simulation_3d.py  # 3D OpenGL renderer
-├── matlab/                      # MATLAB implementation
-│   ├── vedic/                   # VEDIC algorithm module
-│   │   ├── vedic_config.m       #   Config struct (matches Python VEDICConfig)
-│   │   ├── vedic_compute.m      #   Core intercept controller
-│   │   └── omni_sensor.m        #   Omnidirectional sensor
-│   ├── dynamics/                # Drone dynamics module
-│   │   └── simple_dynamics.m    #   3DOF dynamics with altitude floor
-│   ├── run_dogfight.m           # Main entry point
-│   ├── run_terminal.m           # Terminal sim (text + flight logs)
-│   ├── run_2d.m                 # 2D top-down visualization
-│   ├── run_3d.m                 # 3D full visualization
-│   ├── sim_core.m               # Shared simulation engine
-│   ├── fsm_update.m             # FSM function
-│   ├── save_flight_log.m        # Flight log saver (CSV/JSON)
-│   ├── target_update.m          # Target flight patterns
-│   └── wrap_angle.m             # Angle utility
-├── flight_logs/                 # Auto-generated flight logs
-└── env/                         # Python virtual environment
+│   ├── vedic/                       # VEDIC algorithm module
+│   │   ├── __init__.py
+│   │   ├── config.py                #   VEDICConfig dataclass
+│   │   ├── core.py                  #   Core intercept controller
+│   │   └── sensor.py                #   Omnidirectional sensor
+│   ├── dynamics/                    # Drone dynamics
+│   │   ├── simple.py                #   3DOF point-mass dynamics
+│   │   └── ...
+│   ├── engine_config.py             # Centralized DroneConfig dataclass
+│   ├── simulation.py                # Core simulation engine (OODA loop)
+│   ├── fsm.py                       # 7-state Finite State Machine
+│   ├── camera_model.py              # Pinhole camera + range estimation
+│   ├── kalman_filter.py             # 3D linear Kalman filter
+│   ├── guidance.py                  # PP, PN, Augmented PN guidance
+│   ├── fuzzy_logic.py               # Mamdani fuzzy inference controller
+│   ├── visual_servoing.py           # IBVS visual servoing
+│   ├── defaults.py                  # Default constants
+│   ├── utils.py                     # Math utilities
+│   ├── flight_logger.py             # CSV + JSON flight data logger
+│   ├── visual_simulation.py         # 2D Pygame renderer
+│   └── visual_simulation_3d.py      # 3D OpenGL renderer
+├── matlab/                          # MATLAB implementation
+│   ├── vedic/                       # VEDIC algorithm
+│   │   ├── vedic_config.m           #   Config struct
+│   │   ├── vedic_compute.m          #   Core intercept controller
+│   │   └── omni_sensor.m            #   Omnidirectional sensor
+│   ├── dynamics/                    # Drone dynamics
+│   │   └── simple_dynamics.m        #   3DOF dynamics with altitude floor
+│   ├── simulink/                    # Simulink models ⭐ NEW
+│   │   ├── vedic_simulink_init.m    #   Shared workspace initialization
+│   │   ├── mfcn/                    #   Version A: MATLAB Function blocks
+│   │   │   └── build_vedic_simulink_mfcn.m
+│   │   └── pure/                    #   Version B: Pure Simulink blocks
+│   │       └── build_vedic_simulink.m
+│   ├── sim_core.m                   # Shared simulation engine
+│   ├── fsm_update.m                 # FSM function
+│   ├── run_dogfight.m               # Main entry point
+│   ├── run_terminal.m               # Terminal sim
+│   ├── run_2d.m                     # 2D visualization
+│   ├── run_3d.m                     # 3D visualization
+│   ├── save_flight_log.m            # Flight log saver
+│   ├── target_update.m              # Target flight patterns
+│   └── wrap_angle.m                 # Angle utility
+├── flight_logs/                     # Auto-generated flight logs
+└── env/                             # Python virtual environment
 ```
 
 ---
