@@ -129,6 +129,7 @@ function [results, log] = sim_core(pattern, cfg)
     end
 
     % Trim
+    step = min(step, N_steps);
     log.time = log.time(1:step);
     log.blue_pos = log.blue_pos(1:step,:);
     log.red_pos = log.red_pos(1:step,:);

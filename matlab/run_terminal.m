@@ -34,6 +34,9 @@ function results = run_terminal(pattern)
         fprintf('  Success Rate: %d/%d (%.0f%%)\n', hits, length(patterns), ...
             hits/length(patterns)*100);
         fprintf('%s\n\n', repmat('=', 1, 60));
+        results.batch = true;
+        results.hits = hits;
+        results.total = length(patterns);
         return;
     end
 
