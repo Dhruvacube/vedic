@@ -1,10 +1,10 @@
 """
 Main simulation loop for the autonomous drone dogfight.
 
-Integrates all subsystems via centralized APEX algorithm:
+Integrates all subsystems via centralized VEDIC algorithm:
   - FSM (decision making)
   - Omnidirectional Sensor (GPS-denied detection)
-  - APEX Intercept Algorithm (central guidance)
+  - VEDIC Intercept Algorithm (central guidance)
   - Drone Dynamics (physics)
   - Flight Logger (telemetry)
 
@@ -14,7 +14,7 @@ Runs a complete Blue vs Red engagement scenario.
 import numpy as np
 from .dynamics import DroneDynamics, TargetDrone
 from .fsm import DogfightFSM, DroneState
-from .apex import APEXController, APEXConfig, OmniSensor
+from .vedic import VEDICController, VEDICConfig, OmniSensor
 from .flight_logger import FlightLogger
 from .utils import compute_range, compute_closing_velocity
 
@@ -24,7 +24,7 @@ class DogfightSimulation:
     Complete dogfight simulation engine.
 
     Scenario: Blue Team hunter drone intercepts Red Team target drone.
-    Uses centralized APEX algorithm for all guidance.
+    Uses centralized VEDIC algorithm for all guidance.
     """
 
     def __init__(self, config: dict = None):
@@ -35,15 +35,15 @@ class DogfightSimulation:
         self.time = 0.0
 
         # --- Drone Config ---
-        self.apex_cfg = APEXConfig()
+        self.vedic_cfg = VEDICConfig()
 
         # --- Blue Team (Hunter) ---
         blue_start = np.array(cfg.get('blue_start', [0.0, 0.0, 0.0]))
         self.blue_drone = DroneDynamics(
             initial_pos=blue_start,
             initial_yaw=0.0,
-            max_speed=self.apex_cfg.max_speed,
-            max_climb_rate=self.apex_cfg.max_climb_rate,
+            max_speed=self.vedic_cfg.max_speed,
+            max_climb_rate=self.vedic_cfg.max_climb_rate,
             response_time=0.10
         )
 
@@ -59,8 +59,8 @@ class DogfightSimulation:
 
         # --- Subsystems ---
         self.fsm = DogfightFSM(cfg.get('fsm_config', {}))
-        self.sensor = OmniSensor(config=self.apex_cfg)
-        self.apex = APEXController(config=self.apex_cfg)
+        self.sensor = OmniSensor(config=self.vedic_cfg)
+        self.vedic = VEDICController(config=self.vedic_cfg)
 
         # --- Data Recording ---
         self.log = {
@@ -86,7 +86,7 @@ class DogfightSimulation:
         """Execute the full simulation."""
         if verbose:
             print("=" * 60)
-            print("AUTONOMOUS DRONE DOGFIGHT — APEX Algorithm")
+            print("AUTONOMOUS DRONE DOGFIGHT — VEDIC Algorithm")
             print("=" * 60)
             print(f"Blue start: {self.blue_drone.position}")
             print(f"Red start:  {self.red_drone.position}")
@@ -154,7 +154,7 @@ class DogfightSimulation:
         return result
 
     def _step(self):
-        """Execute one simulation step — centralized APEX guidance."""
+        """Execute one simulation step — centralized VEDIC guidance."""
 
         # ── OBSERVE — Omnidirectional sensor (GPS-denied) ──
         det = self.sensor.detect(
@@ -168,7 +168,7 @@ class DogfightSimulation:
             'altitude': self.blue_drone.altitude,
             'position': self.blue_drone.position,
             'target_visible': det['detected'],
-            'target_range': det['range'] if det['detected'] else float('inf'),
+            'target_range': true_range,  # Always true range for kill check
             'target_confidence': det['confidence'],
             'battery_percent': 80.0,
             'distance_from_home': self.blue_drone.distance_from_home,
@@ -176,7 +176,7 @@ class DogfightSimulation:
         }
         action = self.fsm.update(self.dt, sensor_data)
 
-        # ── ACT — APEX central algorithm ──
+        # ── ACT — VEDIC central algorithm ──
         if det['detected']:
             target_pos = det['target_pos']
             target_vel = det['target_vel']
@@ -185,7 +185,7 @@ class DogfightSimulation:
             target_pos = self.red_drone.position
             target_vel = self.red_drone.velocity
 
-        apex_cmd = self.apex.compute(
+        vedic_cmd = self.vedic.compute(
             blue_pos=self.blue_drone.position,
             blue_vel=self.blue_drone.velocity,
             blue_yaw=self.blue_drone.yaw,
@@ -195,10 +195,10 @@ class DogfightSimulation:
             fsm_state=action['mode'],
         )
 
-        cmd_vx = apex_cmd['vx']
-        cmd_vy = apex_cmd['vy']
-        cmd_vz = apex_cmd['vz']
-        cmd_yaw = apex_cmd['yaw_rate']
+        cmd_vx = vedic_cmd['vx']
+        cmd_vy = vedic_cmd['vy']
+        cmd_vz = vedic_cmd['vz']
+        cmd_yaw = vedic_cmd['yaw_rate']
 
         # Apply commands
         self.blue_drone.update(self.dt, cmd_vx, cmd_vy, cmd_vz, cmd_yaw)
@@ -232,7 +232,7 @@ class DogfightSimulation:
             blue_altitude=self.blue_drone.altitude,
             red_pos=self.red_drone.position, red_vel=self.red_drone.velocity,
             rng=true_range, fsm_state=self.fsm.state.name,
-            guidance_mode=f'apex_{apex_cmd["mode"]}',
+            guidance_mode=f'vedic_{vedic_cmd["mode"]}',
             cmd_vx=cmd_vx, cmd_vy=cmd_vy, cmd_vz=cmd_vz,
             cmd_yaw_rate=cmd_yaw,
             target_visible=det['detected'],

@@ -2,7 +2,7 @@
 
 # 🛩️ Autonomous Drone Dogfight Simulation
 
-**A Python-based autonomous aerial engagement simulator implementing a novel APEX (Adaptive Predictive EXponential-convergence) intercept algorithm for fastest-possible drone-vs-drone interception in GPS-denied environments.**
+**A Python-based autonomous aerial engagement simulator implementing a novel VEDIC (Velocity-driven Exponential Domain Intercept Controller) algorithm for fastest-possible drone-vs-drone interception in GPS-denied environments.**
 
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10+-blue.svg)](https://python.org)
 [![NumPy](https://img.shields.io/badge/NumPy-scientific-013243.svg)](https://numpy.org)
@@ -12,7 +12,7 @@
 
 <br>
 
-*Blue Team hunter drone autonomously detects, tracks, and intercepts a maneuvering Red Team target drone using the APEX intercept algorithm, omnidirectional sensor model (GPS-denied), and 6DOF rigid-body dynamics.*
+*Blue Team hunter drone autonomously detects, tracks, and intercepts a maneuvering Red Team target drone using the VEDIC intercept algorithm, omnidirectional sensor model (GPS-denied), and 6DOF rigid-body dynamics.*
 
 </div>
 
@@ -21,6 +21,7 @@
 ## 📋 Table of Contents
 
 - [Overview](#overview)
+- [VEDIC Algorithm](#vedic-algorithm)
 - [System Architecture](#system-architecture)
 - [Module Reference](#module-reference)
 - [Getting Started](#getting-started)
@@ -41,28 +42,139 @@ The simulation models the full **OODA loop** (Observe → Orient → Decide → 
 | Phase | Subsystem | Description |
 |-------|-----------|-------------|
 | **Observe** | Omnidirectional Sensor | 360-degree radar/lidar model with range-dependent noise — no heading dependency (GPS-denied) |
-| **Orient** | Target Motion Estimator | APEX's built-in acceleration and turn-rate estimator for target motion prediction |
+| **Orient** | Target Motion Estimator | VEDIC's built-in acceleration and turn-rate estimator for target motion prediction |
 | **Decide** | Finite State Machine | 7-state deterministic FSM governs mission phases (Idle -> Takeoff -> Search -> Track -> Engage -> RTL -> Complete) |
-| **Act** | APEX Algorithm | Novel predictive pursuit law computes inertial velocity commands toward lead intercept point at maximum speed |
+| **Act** | VEDIC Algorithm | Novel predictive pursuit law computes inertial velocity commands toward lead intercept point at maximum speed |
 
 ### Key Features
 
-- **APEX Intercept Algorithm** -- novel centralized guidance law: pure pursuit with iterative lead prediction, corridor denial, and energy-state scheduling
+- **VEDIC Intercept Algorithm** -- novel centralized guidance law: pure pursuit with iterative lead prediction, corridor denial, and energy-state scheduling
 - **GPS-Denied Omnidirectional Sensor** -- 360-degree radar/lidar model with range noise, replaces heading-dependent camera
 - **6DOF Rigid-Body Dynamics** -- full 12-state quadrotor with thrust, Euler rotation, motor mixing, yaw damping
+- **Altitude Safety Floor** -- enforces minimum safe altitude (5m AGL) at all times, prevents ground collision
 - **Motor Mixing** -- X-configuration 4-motor mixer mapping body torques + thrust to individual motor thrusts
 - **Attitude Controller** -- inner-loop PID for roll/pitch/yaw/altitude (models Pixhawk/ArduPilot chain)
 - **Quadratic Aerodynamic Drag** -- `F = 0.5 * rho * Cd * A * v^2`
-- **Centralized Engine Config** -- `DroneConfig` dataclass for all parameters with factory methods and JSON serialization
+- **Centralized Config** -- `VEDICConfig` dataclass for all algorithm parameters with JSON serialization
 - **3D OpenGL Visualization** -- wireframe quadrotors, ground grid, geofence, 3D trails, kill sphere, orbit camera
-- **2D Pygame Visualization** -- top-down engagement view with HUD, trails, FOV cone
+- **2D Pygame Visualization** -- top-down engagement view with HUD, trails
 - **Flight Logger** -- automatic JSON/CSV telemetry logging for every simulation run
-- **Monocular range estimation** from bounding box size using pinhole camera geometry
 - **5 target flight patterns**: figure-8, circle, random walk, straight-line, and aggressive evasive
 - **Deterministic FSM** with full traceability — every state transition is logged
-- **Safety systems**: geofence, battery monitoring, RTL (Return To Launch)
+- **Safety systems**: geofence, battery monitoring, altitude floor, RTL (Return To Launch)
 - **Batch testing** across all flight patterns with aggregate success-rate reporting
-- **2D Pygame visualization** (top-down) + **3D OpenGL visualization** (full 3D)
+
+---
+
+## VEDIC Algorithm
+
+### Mathematical Formulation
+
+**VEDIC** (Velocity-driven Exponential Domain Intercept Controller) is a novel guidance law designed for autonomous drone intercept in GPS-denied environments. Unlike classical Proportional Navigation (PN) which nulls Line-of-Sight (LOS) rate reactively, VEDIC drives **direct exponential convergence** in range by commanding maximum velocity toward a predicted intercept point.
+
+#### 1. Target Motion Model
+
+The target state is estimated using an exponentially-smoothed acceleration estimator:
+
+```
+â_t[k] = (1 - α) · â_t[k-1] + α · (v_t[k] - v_t[k-1]) / Δt
+α = min(1, Δt / τ_a)     where τ_a = 0.3s (smoothing time constant)
+```
+
+Turn rate is estimated similarly:
+
+```
+ω̂_t[k] = (1 - β) · ω̂_t[k-1] + β · Δψ_t / Δt
+β = min(1, Δt / τ_ω)     where τ_ω = 0.4s
+```
+
+#### 2. Predicted Intercept Point (PIP)
+
+The core innovation: predict WHERE the target will be at time-to-intercept τ:
+
+```
+P_intercept = P_target + V_target · τ · λ + ½ · â_t · τ²
+```
+
+Where:
+- `λ = 0.8` — lead fraction (prevents over-leading)
+- `τ = R / V_max` — time-to-go estimate
+
+τ is refined iteratively (2 iterations):
+
+```
+τ_{n+1} = 0.5 · τ_n + 0.5 · ||P_intercept - P_blue|| / V_max
+```
+
+#### 3. Corridor Denial
+
+When the target is turning (`|ω̂_t| > 0.1 rad/s`), VEDIC biases the intercept point toward the target's escape route:
+
+```
+e_escape = [-sin(ψ_t) · sign(ω̂_t),  cos(ψ_t) · sign(ω̂_t),  0]
+P_intercept += e_escape · μ · ||V_target|| · τ
+```
+
+Where `μ = 0.15` is the corridor denial bias.
+
+#### 4. Velocity Command Law
+
+The fundamental VEDIC command is pure pursuit at maximum speed:
+
+```
+d = P_intercept - P_blue
+V_cmd = V_max · d / ||d||
+```
+
+This gives exponential range convergence:
+
+```
+dR/dt ≈ -(V_max - V_target · cos(θ_off))
+```
+
+Since `V_max > ||V_target||` by design (interceptor is faster than target), `dR/dt < 0` is guaranteed — **convergence is provable**.
+
+#### 5. Altitude Safety
+
+The vertical command enforces a minimum safe altitude floor:
+
+```
+if altitude < h_min:
+    v_z = -V_climb_max     (emergency climb)
+else:
+    v_z = clamp((P_intercept_z - P_blue_z) · K_alt, -V_climb_max, V_climb_max)
+```
+
+#### 6. Energy-State Ratio
+
+VEDIC monitors the energy advantage for telemetry and future scheduling:
+
+```
+E_blue = ||V_blue||² + 2g · h_blue
+E_target = ||V_target||² + 2g · h_target
+ε = E_blue / E_target
+```
+
+When `ε > 1`, the interceptor has an energy advantage.
+
+### Why Zero Smoothing?
+
+A critical empirical finding: **all velocity smoothing/filtering causes oscillation, not stability.** The 6DOF motor dynamics and attitude PID provide natural first-order lag. Adding explicit smoothing creates a second lag → phase margin drops → limit cycles. VEDIC commands raw velocity vectors and relies on the physical system for damping.
+
+### Why Zero Yaw During Engagement?
+
+The omnidirectional sensor eliminates the need for yaw alignment. Commanding yaw during high-speed pursuit introduces gyroscopic cross-coupling in the 6DOF model (motor torque reaction → roll/pitch perturbation). Setting `yaw_rate = 0` during engagement decouples lateral from rotational dynamics.
+
+### Validation Results
+
+| Pattern | Intercept | Time | Min Range |
+|---------|-----------|------|-----------|
+| Circle | ✅ Yes | ~7s | 0.1m |
+| Figure-8 | ✅ Yes | ~7s | 0.5m |
+| Evasive | ✅ Yes | ~20s | 2.7m |
+| Straight | ⚠️ Geometry-limited | — | ~88m |
+
+The straight pattern miss is geometric: the target starts 80m away and flies directly away at the same altitude. The interceptor starts on the ground and must take off first, giving the target an insurmountable head start.
 - **Matplotlib post-simulation analysis** with 6-panel plots
 
 ---

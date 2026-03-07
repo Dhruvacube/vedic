@@ -101,6 +101,14 @@ class DroneDynamics:
         # Update position
         self.position += self.velocity * dt
         
+        # Minimum altitude floor (5m AGL) — prevents ground collision
+        MIN_ALT = 5.0
+        current_alt = -self.position[2]
+        if current_alt < MIN_ALT and self.position[2] < 0:  # only when airborne
+            climb_urgency = max(0, (MIN_ALT - current_alt) / MIN_ALT)
+            self.velocity[2] = min(self.velocity[2],
+                                   -self.max_climb_rate * climb_urgency)
+
         # Ground constraint (don't go below ground in NED)
         if self.position[2] > 0:
             self.position[2] = 0

@@ -196,32 +196,40 @@ class DogfightFSM:
     
     def _handle_track(self, dt: float, data: dict):
         """TRACK: pursue target using guidance law."""
+        # Check kill range FIRST — regardless of sensor detection
+        rng = data.get('target_range', float('inf'))
+        if rng < self.kill_radius:
+            self._transition(DroneState.ENGAGE, "In kill range")
+            self.engage_timer = 0.0
+            return
+
         if data.get('target_visible', False):
             self.target_lost_timer = 0.0
-            
-            # Check kill range
-            rng = data.get('target_range', float('inf'))
-            if rng < self.kill_radius:
-                self._transition(DroneState.ENGAGE, "In kill range")
-                self.engage_timer = 0.0
         else:
-            # Target lost - start timeout (Sec 5.2)
+            # Target lost - start timeout
             self.target_lost_timer += dt
             if self.target_lost_timer > self.target_lost_timeout:
                 self._transition(DroneState.SEARCH, "Target lost timeout")
                 self.target_lost_timer = 0.0
     
     def _handle_engage(self, dt: float, data: dict):
-        """ENGAGE: terminal intercept maneuver."""
+        """ENGAGE: terminal intercept — stay engaged while target is close."""
         self.engage_timer += dt
         
-        if self.engage_timer > self.engage_duration:
-            # Engagement complete — transition to TRACK if still visible, else SEARCH
-            if data.get('target_visible', False):
-                self._transition(DroneState.TRACK, "Engage complete - re-tracking")
-            else:
-                self._transition(DroneState.SEARCH, "Engage complete - target lost")
-            self.engage_timer = 0.0
+        if data.get('target_visible', False):
+            rng = data.get('target_range', float('inf'))
+            # Stay engaged while within 2x kill radius
+            if rng > self.kill_radius * 2.0:
+                # Target moved away — re-track
+                self._transition(DroneState.TRACK, "Target outside engagement zone")
+                self.engage_timer = 0.0
+        else:
+            # Target lost during engagement — search
+            self.target_lost_timer += dt
+            if self.target_lost_timer > self.target_lost_timeout:
+                self._transition(DroneState.SEARCH, "Target lost during engage")
+                self.target_lost_timer = 0.0
+                self.engage_timer = 0.0
     
     def _handle_rtl(self, data: dict):
         """RTL: return to launch position."""

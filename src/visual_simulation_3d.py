@@ -41,7 +41,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from src.dynamics import DroneDynamics6DOF, TargetDrone
 from src.engine_config import DroneConfig
 from src.fsm import DogfightFSM, DroneState
-from src.apex import APEXController, APEXConfig, OmniSensor
+from src.vedic import VEDICController, VEDICConfig, OmniSensor
 from src.flight_logger import FlightLogger
 from src import defaults as D
 from src.utils import (compute_range, body_to_inertial, inertial_to_body,
@@ -179,10 +179,10 @@ class VisualDogfightSimulation3D:
         self.fsm = DogfightFSM(cfg.get('fsm_config', {}))
         self.sensor = OmniSensor()
 
-        # ── APEX: THE central intercept algorithm ──
-        self.apex_cfg = APEXConfig.from_drone_config(self.blue_cfg)
-        self.apex = APEXController(config=self.apex_cfg)
-        self.use_fuzzy = False  # Fuzzy disabled — APEX handles everything
+        # ── VEDIC: THE central intercept algorithm ──
+        self.vedic_cfg = VEDICConfig.from_drone_config(self.blue_cfg)
+        self.vedic = VEDICController(config=self.vedic_cfg)
+        self.use_fuzzy = False  # Fuzzy disabled — VEDIC handles everything
 
         # Geofence
         self.geofence_radius = cfg.get('geofence_radius', 200.0)
@@ -216,7 +216,7 @@ class VisualDogfightSimulation3D:
     # ──────────────────────────────────────────
 
     def _step(self):
-        """One OODA-loop iteration with 6DOF dynamics + APEX guidance."""
+        """One OODA-loop iteration with 6DOF dynamics + VEDIC guidance."""
 
         # ── OBSERVE — Omnidirectional sensor (GPS-denied) ──
         det = self.sensor.detect(
@@ -230,7 +230,7 @@ class VisualDogfightSimulation3D:
             'altitude': self.blue.altitude,
             'position': self.blue.position,
             'target_visible': det['detected'],
-            'target_range': det['range'] if det['detected'] else float('inf'),
+            'target_range': true_range,  # Always true range for kill check
             'target_confidence': det['confidence'],
             'battery_percent': 80.0,
             'distance_from_home': self.blue.distance_from_home,
@@ -238,7 +238,7 @@ class VisualDogfightSimulation3D:
         }
         action = self.fsm.update(self.dt, sensor_data)
 
-        # ── ACT — APEX central algorithm ──
+        # ── ACT — VEDIC central algorithm ──
         if det['detected']:
             target_pos = det['target_pos']
             target_vel = det['target_vel']
@@ -246,7 +246,7 @@ class VisualDogfightSimulation3D:
             target_pos = self.red.position
             target_vel = self.red.velocity
 
-        apex_cmd = self.apex.compute(
+        vedic_cmd = self.vedic.compute(
             blue_pos=self.blue.position,
             blue_vel=self.blue.velocity,
             blue_yaw=self.blue.yaw,
@@ -256,10 +256,10 @@ class VisualDogfightSimulation3D:
             fsm_state=action['mode'],
         )
 
-        cmd_vx = apex_cmd['vx']
-        cmd_vy = apex_cmd['vy']
-        cmd_vz = apex_cmd['vz']
-        cmd_yaw = apex_cmd['yaw_rate']
+        cmd_vx = vedic_cmd['vx']
+        cmd_vy = vedic_cmd['vy']
+        cmd_vz = vedic_cmd['vz']
+        cmd_yaw = vedic_cmd['yaw_rate']
 
         # 6DOF dynamics update
         self.blue.update(self.dt, cmd_vx, cmd_vy, cmd_vz, cmd_yaw)
@@ -297,7 +297,7 @@ class VisualDogfightSimulation3D:
             blue_altitude=self.blue.altitude,
             red_pos=self.red.position, red_vel=self.red.velocity,
             rng=rng, fsm_state=self.fsm.state.name,
-            guidance_mode=f'apex_{apex_cmd["mode"]}',
+            guidance_mode=f'vedic_{vedic_cmd["mode"]}',
             cmd_vx=cmd_vx, cmd_vy=cmd_vy, cmd_vz=cmd_vz,
             cmd_yaw_rate=cmd_yaw,
             target_visible=det['detected'],

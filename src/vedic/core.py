@@ -1,5 +1,5 @@
 """
-APEX Core Algorithm — Adaptive Predictive EXponential-convergence.
+VEDIC Core Algorithm — Velocity-driven Exponential Domain Intercept Controller.
 
 A novel centralized intercept guidance law for autonomous drone
 dogfight in GPS-denied environments.
@@ -13,12 +13,13 @@ Key innovations:
     1. PREDICTED INTERCEPT — leads the target by tau seconds
     2. ENERGY-STATE SCHEDULING — modulates gain by energy ratio
     3. CORRIDOR DENIAL — biases toward target's escape route
-    4. GPS-DENIED — uses only relative measurements
+    4. GPS-DENIED — uses only relative measurements (omnidirectional sensor)
     5. ZERO SMOOTHING — motor dynamics provide natural lag
+    6. ALTITUDE FLOOR — maintains minimum safe altitude at all times
 """
 
 import numpy as np
-from .config import APEXConfig
+from .config import VEDICConfig
 
 GRAVITY = 9.81
 _EPS = 1e-6
@@ -29,17 +30,17 @@ def _wrap_angle(a: float) -> float:
     return (a + np.pi) % (2 * np.pi) - np.pi
 
 
-class APEXController:
+class VEDICController:
     """
-    APEX: Adaptive Predictive EXponential-convergence intercept.
+    VEDIC: Velocity-driven Exponential Domain Intercept Controller.
     Central controller for ALL simulation modes (2D, 3D, terminal).
     Outputs INERTIAL-FRAME [vN, vE, vD] velocity commands.
 
-    Parameters are read from APEXConfig.
+    Parameters are read from VEDICConfig.
     """
 
-    def __init__(self, config: APEXConfig = None):
-        self.cfg = config or APEXConfig()
+    def __init__(self, config: VEDICConfig = None):
+        self.cfg = config or VEDICConfig()
 
         # Internal state
         self._prev_target_vel = None
@@ -63,7 +64,7 @@ class APEXController:
         Central intercept computation — called by ALL sim modes.
 
         Args:
-            blue_pos:    Blue drone position [N, E, D] (m)
+            blue_pos:    Blue drone position [N, E, D] (m)  (NED: D negative = altitude)
             blue_vel:    Blue drone velocity [vN, vE, vD] (m/s)
             blue_yaw:    Blue drone heading (rad)
             target_pos:  Target position [N, E, D] (m)
@@ -72,9 +73,7 @@ class APEXController:
             fsm_state:   FSM state string ('takeoff', 'search', etc.)
 
         Returns:
-            dict with inertial-frame velocity commands:
-              vx (North), vy (East), vz (Down), yaw_rate,
-              mode, intercept_point, tti, energy_ratio
+            dict with inertial-frame velocity commands
         """
         result = {
             'vx': 0.0, 'vy': 0.0, 'vz': 0.0, 'yaw_rate': 0.0,
@@ -87,13 +86,15 @@ class APEXController:
             return result
 
         if fsm_state == 'takeoff':
-            result['vz'] = -3.0
+            result['vz'] = -3.0   # Climb in NED (negative = up)
             result['mode'] = 'takeoff'
             return result
 
         if fsm_state == 'search':
             result['vx'] = self.cfg.pursuit_speed * 0.5 * np.cos(blue_yaw)
             result['vy'] = self.cfg.pursuit_speed * 0.5 * np.sin(blue_yaw)
+            # Maintain tactical altitude during search
+            result['vz'] = self._altitude_command(blue_pos, -self.cfg.tactical_altitude)
             result['yaw_rate'] = self.cfg.search_yaw_rate
             result['mode'] = 'search'
             return result
@@ -103,7 +104,7 @@ class APEXController:
             return result
 
         # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-        #  APEX CORE: TRACK / ENGAGE
+        #  VEDIC CORE: TRACK / ENGAGE
         # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
         # 1. Update target motion model
@@ -153,11 +154,15 @@ class APEXController:
         direction = to_intercept / dist
         vel_cmd = direction * self.cfg.max_speed
 
-        # Altitude control
-        alt_err = pred[2] - blue_pos[2]
-        vel_cmd[2] = np.clip(alt_err * self.cfg.altitude_gain,
-                             -self.cfg.max_climb_rate,
-                             self.cfg.max_climb_rate)
+        # ── ALTITUDE CONTROL WITH SAFETY FLOOR ──
+        # Target altitude for intercept, but NEVER below min_altitude
+        desired_alt_d = pred[2]  # target's D coordinate
+        min_alt_d = -self.cfg.min_altitude   # min altitude in NED (negative = up)
+        # Ensure we never go below min altitude
+        if desired_alt_d > min_alt_d:
+            desired_alt_d = min_alt_d
+
+        vel_cmd[2] = self._altitude_command(blue_pos, desired_alt_d)
 
         # Horizontal speed clamp
         h_speed = np.linalg.norm(vel_cmd[:2])
@@ -176,6 +181,29 @@ class APEXController:
         result['tti'] = float(tti)
         result['energy_ratio'] = float(self.energy_ratio)
         return result
+
+    def _altitude_command(self, blue_pos, desired_d):
+        """
+        Compute vertical velocity command with altitude floor enforcement.
+
+        Args:
+            blue_pos: Current position [N, E, D] in NED
+            desired_d: Desired D coordinate (NED: negative = above ground)
+        Returns:
+            vz command (NED: negative = climb)
+        """
+        current_alt = -blue_pos[2]  # AGL altitude (positive up)
+        min_alt_d = -self.cfg.min_altitude
+
+        # If we're below min altitude, climb aggressively
+        if blue_pos[2] > min_alt_d:
+            return -self.cfg.max_climb_rate  # Climb hard
+
+        # Normal altitude tracking
+        alt_err = desired_d - blue_pos[2]
+        return np.clip(alt_err * self.cfg.altitude_gain,
+                       -self.cfg.max_climb_rate,
+                       self.cfg.max_climb_rate)
 
     def _update_target_model(self, target_vel, dt):
         """Estimate target acceleration and turn rate."""

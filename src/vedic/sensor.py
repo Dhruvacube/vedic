@@ -6,7 +6,7 @@ Unlike a forward-facing camera, detects target from any direction.
 """
 
 import numpy as np
-from .config import APEXConfig
+from .config import VEDICConfig
 
 
 class OmniSensor:
@@ -17,8 +17,8 @@ class OmniSensor:
     heading dependency (unlike body-mounted camera).
     """
 
-    def __init__(self, config: APEXConfig = None):
-        cfg = config or APEXConfig()
+    def __init__(self, config: VEDICConfig = None):
+        cfg = config or VEDICConfig()
         self.max_range = cfg.sensor_range
         self.pos_noise = cfg.sensor_noise_pos
         self.vel_noise = cfg.sensor_noise_vel

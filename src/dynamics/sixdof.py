@@ -246,7 +246,7 @@ class DroneDynamics6DOF:
         cmd_yaw_rate = np.clip(cmd_yaw_rate, -self.cfg.max_yaw_rate, self.cfg.max_yaw_rate)
 
         # ━━━ Step 2: Accept inertial-frame velocity targets ━━━
-        # APEX outputs inertial [vN, vE, vD] commands directly.
+        # VEDIC outputs inertial [vN, vE, vD] commands directly.
         # NO filtering — motor dynamics and attitude PID provide natural lag.
         cmd_vn = cmd_vx
         cmd_ve = cmd_vy
@@ -392,7 +392,19 @@ class DroneDynamics6DOF:
                                    -self.cfg.max_climb_rate,
                                    self.cfg.max_climb_rate)
 
-        # Ground constraint
+        # Minimum altitude floor (5m AGL) — prevents ground collision
+        MIN_ALT = 5.0  # meters AGL
+        current_alt = -self.position[2]
+        if current_alt < MIN_ALT:
+            # Force climb: override vertical velocity
+            climb_urgency = max(0, (MIN_ALT - current_alt) / MIN_ALT)
+            self.velocity[2] = min(self.velocity[2],
+                                   -self.cfg.max_climb_rate * climb_urgency)
+            # Dampen aggressive attitudes near ground
+            self.roll *= (1.0 - 0.5 * climb_urgency)
+            self.pitch *= (1.0 - 0.5 * climb_urgency)
+
+        # Ground constraint (hard floor at z=0)
         if self.position[2] > 0:
             self.position[2] = 0
             self.velocity[2] = min(self.velocity[2], 0)
