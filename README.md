@@ -2,16 +2,17 @@
 
 # 🛩️ Autonomous Drone Dogfight Simulation
 
-**A Python-based autonomous aerial engagement simulator implementing missile-guidance algorithms, computer vision pipelines, and intelligent decision-making for UAV intercept scenarios.**
+**A Python-based autonomous aerial engagement simulator implementing a novel APEX (Adaptive Predictive EXponential-convergence) intercept algorithm for fastest-possible drone-vs-drone interception in GPS-denied environments.**
 
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10+-blue.svg)](https://python.org)
 [![NumPy](https://img.shields.io/badge/NumPy-scientific-013243.svg)](https://numpy.org)
 [![Pygame](https://img.shields.io/badge/Pygame-visual%20sim-green.svg)](https://pygame.org)
 [![Matplotlib](https://img.shields.io/badge/Matplotlib-plots-orange.svg)](https://matplotlib.org)
+[![OpenGL](https://img.shields.io/badge/PyOpenGL-3D%20sim-blueviolet.svg)](https://pyopengl.sourceforge.net/)
 
 <br>
 
-*Blue Team hunter drone autonomously detects, tracks, and intercepts a maneuvering Red Team target drone using Proportional Navigation guidance, Kalman-filtered state estimation, and a visual servoing control loop.*
+*Blue Team hunter drone autonomously detects, tracks, and intercepts a maneuvering Red Team target drone using the APEX intercept algorithm, omnidirectional sensor model (GPS-denied), and 6DOF rigid-body dynamics.*
 
 </div>
 
@@ -39,25 +40,30 @@ The simulation models the full **OODA loop** (Observe → Orient → Decide → 
 
 | Phase | Subsystem | Description |
 |-------|-----------|-------------|
-| **Observe** | Camera Model | Pinhole camera projects 3D targets onto a 2D image plane with noise and FOV constraints |
-| **Orient** | Kalman Filter | 3D linear Kalman filter fuses noisy detections into smooth state estimates; coasts during occlusions |
-| **Decide** | Finite State Machine | 7-state deterministic FSM governs mission phases (Idle → Takeoff → Search → Track → Engage → RTL → Complete) |
-| **Act** | Guidance + Control | Proportional Navigation computes lead-angle intercepts; IBVS visual servoing keeps the target centered; PID controllers drive actuators |
+| **Observe** | Omnidirectional Sensor | 360-degree radar/lidar model with range-dependent noise — no heading dependency (GPS-denied) |
+| **Orient** | Target Motion Estimator | APEX's built-in acceleration and turn-rate estimator for target motion prediction |
+| **Decide** | Finite State Machine | 7-state deterministic FSM governs mission phases (Idle -> Takeoff -> Search -> Track -> Engage -> RTL -> Complete) |
+| **Act** | APEX Algorithm | Novel predictive pursuit law computes inertial velocity commands toward lead intercept point at maximum speed |
 
 ### Key Features
 
-- **Proportional Navigation (PN)** guidance — the same algorithm used in real missile seekers, adapted for UAV pursuit (`a_cmd = N · V_c · λ̇`)
-- **Augmented PN** variant with target-acceleration compensation for maneuvering targets
-- **Fuzzy Logic controller** — Mamdani-type inference system with triangular/trapezoidal membership functions as an alternative to PN guidance
-- **3D Kalman Filter** for target state estimation with constant-velocity model and measurement coasting
-- **Image-Based Visual Servoing (IBVS)** — "Look-and-Move" architecture with decoupled PID on yaw, altitude, and range axes
+- **APEX Intercept Algorithm** -- novel centralized guidance law: pure pursuit with iterative lead prediction, corridor denial, and energy-state scheduling
+- **GPS-Denied Omnidirectional Sensor** -- 360-degree radar/lidar model with range noise, replaces heading-dependent camera
+- **6DOF Rigid-Body Dynamics** -- full 12-state quadrotor with thrust, Euler rotation, motor mixing, yaw damping
+- **Motor Mixing** -- X-configuration 4-motor mixer mapping body torques + thrust to individual motor thrusts
+- **Attitude Controller** -- inner-loop PID for roll/pitch/yaw/altitude (models Pixhawk/ArduPilot chain)
+- **Quadratic Aerodynamic Drag** -- `F = 0.5 * rho * Cd * A * v^2`
+- **Centralized Engine Config** -- `DroneConfig` dataclass for all parameters with factory methods and JSON serialization
+- **3D OpenGL Visualization** -- wireframe quadrotors, ground grid, geofence, 3D trails, kill sphere, orbit camera
+- **2D Pygame Visualization** -- top-down engagement view with HUD, trails, FOV cone
+- **Flight Logger** -- automatic JSON/CSV telemetry logging for every simulation run
 - **Monocular range estimation** from bounding box size using pinhole camera geometry
 - **5 target flight patterns**: figure-8, circle, random walk, straight-line, and aggressive evasive
 - **Deterministic FSM** with full traceability — every state transition is logged
-- **Safety systems**: geofence boundary enforcement, battery monitoring, RTL (Return To Launch)
+- **Safety systems**: geofence, battery monitoring, RTL (Return To Launch)
 - **Batch testing** across all flight patterns with aggregate success-rate reporting
-- **Real-time Pygame visualization** with HUD, flight trails, FOV cone, kill-radius ring, and intercept flash effects
-- **Matplotlib post-simulation analysis** with 6-panel plots (3D trajectory, top-down view, range profile, FSM timeline, control commands, altitude profile)
+- **2D Pygame visualization** (top-down) + **3D OpenGL visualization** (full 3D)
+- **Matplotlib post-simulation analysis** with 6-panel plots
 
 ---
 
@@ -79,8 +85,10 @@ The simulation models the full **OODA loop** (Observe → Orient → Decide → 
 │       │                                            │        │
 │       ▼                                            ▼        │
 │  ┌──────────────────────────────────────────────────────┐   │
-│  │              DRONE DYNAMICS (3DOF)                   │   │
-│  │  Blue: velocity-controlled, first-order lag          │   │
+│  │              DRONE DYNAMICS (6DOF)                   │   │
+│  │  Blue: 12-state rigid body with motor mixing         │   │
+│  │        [pos, vel, roll, pitch, yaw, p, q, r]         │   │
+│  │        Attitude PID → Motor Mixer → Rigid Body       │   │
 │  │  Red:  autonomous patterns (fig8/circle/random/...)  │   │
 │  └──────────────────────────────────────────────────────┘   │
 └─────────────────────────────────────────────────────────────┘
@@ -107,8 +115,27 @@ IDLE ──arm──▶ TAKEOFF ──alt_reached──▶ SEARCH ──target_d
 ### `src/simulation.py` — Core Simulation Engine
 The main loop that integrates all subsystems. Runs the OODA cycle at 20 Hz, records telemetry data, and checks intercept conditions. Entry class: `DogfightSimulation`.
 
-### `src/drone_dynamics.py` — Drone Physics
-- **`DroneDynamics`** — Simplified 3DOF point-mass model for the Blue hunter drone. Responds to body-frame velocity commands `[vx, vy, vz]` and yaw-rate commands. Models first-order lag (Pixhawk response time), drag, and velocity limits.
+### `src/engine_config.py` — Centralized Drone Configuration ⭐ NEW
+Central `DroneConfig` dataclass holding all tunable parameters:
+- **Airframe**: mass, arm length, inertia tensor (Ixx, Iyy, Izz)
+- **Propulsion**: max thrust per motor, motor time constant, motor count
+- **Aerodynamics**: drag coefficient (Cd), frontal area, air density
+- **Motor Mixer**: 4×4 mixing matrix for X-config quadrotor
+- **Attitude Controller**: roll/pitch/yaw/altitude PID gains and rate limits
+- **Guidance, Fuzzy, FSM, Camera**: all parameters from `defaults.py`
+- Factory methods: `default_blue()`, `default_red()`, `from_dict()`, `from_json()`
+
+### `src/drone_dynamics_6dof.py` — 6DOF Rigid-Body Dynamics ⭐ NEW
+Full 12-state quadrotor model with complete control pipeline:
+1. Velocity commands → desired roll/pitch (tilt-to-translate)
+2. **Attitude Controller** (PID) → body torques + thrust
+3. **Motor Mixer** → individual motor thrusts (4 motors, X-config)
+4. **Euler's equations** → angular acceleration
+5. **Euler angle kinematics** → attitude integration
+6. **Rigid-body translation** → position/velocity with drag
+
+### `src/drone_dynamics.py` — Legacy 3DOF Physics
+- **`DroneDynamics`** — Simplified 3DOF point-mass model (used by 2D sim). First-order lag, drag, velocity limits.
 - **`TargetDrone`** — Red team adversary with 5 pre-programmed flight patterns: `figure8`, `circle`, `random`, `straight`, `evasive`.
 
 ### `src/fsm.py` — Finite State Machine
@@ -160,17 +187,19 @@ Discrete PID with anti-windup (integral clamping) and derivative low-pass filter
 ### `src/utils.py` — Math Utilities
 Rotation matrices (X, Y, Z, full Euler ZYX), body↔inertial frame transforms, LOS angle/elevation computation, closing velocity, LOS rate (`λ̇`), angle wrapping, and clamping.
 
-### `src/visual_simulation.py` — Real-Time Pygame Visualization
-676-line Pygame renderer featuring:
-- Top-down 2D engagement view with pan/zoom camera
-- Flight trail breadcrumbs (color-coded by FSM state)
-- Camera FOV cone visualization
-- Kill-radius ring around Blue drone
-- Line-of-sight indicator (color-coded by range)
-- HUD overlay (state, range, altitude, guidance mode, sim time)
-- Compass rose
-- Intercept burst flash effect
-- Fuzzy Logic / PN guidance toggle (press `F` in-sim)
+### `src/visual_simulation.py` — 2D Real-Time Pygame Visualization
+Top-down 2D renderer with pan/zoom camera, trail breadcrumbs, FOV cone, kill-radius ring, LOS indicator, HUD overlay, compass rose, intercept flash.
+
+### `src/visual_simulation_3d.py` — 3D OpenGL Visualization ⭐ NEW
+Full 3D renderer using PyOpenGL + Pygame:
+- **Wireframe quadrotor** models with motor thrust coloring
+- **Orbit + chase camera** (mouse drag / scroll / C key toggle)
+- **Ground grid** with compass arrows
+- **Geofence cylinder** (semi-transparent)
+- **3D flight trails** with gradient alpha
+- **Kill-radius sphere** and **LOS line**
+- **2D HUD overlay** showing 6DOF state (roll, pitch, yaw, thrust, motor thrusts)
+- **Intercept flash** (expanding sphere)
 
 ---
 
@@ -198,16 +227,17 @@ env\Scripts\activate
 source env/bin/activate
 
 # Install dependencies
-pip install numpy matplotlib pygame
+pip install -r requirements.txt
 ```
 
 ### Dependencies
 
 | Package | Version | Purpose |
 |---------|---------|---------|
-| `numpy` | ≥ 1.24 | Vector math, linear algebra, Kalman filter |
-| `matplotlib` | ≥ 3.7 | Post-simulation 6-panel analysis plots |
-| `pygame` | ≥ 2.5 | Real-time visual simulation |
+| `numpy` | ≥ 2.0 | Vector math, linear algebra, Kalman filter |
+| `matplotlib` | ≥ 3.8 | Post-simulation 6-panel analysis plots |
+| `pygame` | ≥ 2.5 | Real-time 2D simulation + 3D HUD overlay |
+| `PyOpenGL` | ≥ 3.1 | 3D OpenGL rendering for 3D visual simulation |
 
 ---
 
@@ -241,35 +271,58 @@ python main.py --no-plot               # Text-only output
 python main.py --batch                 # Run all 5 patterns
 ```
 
-### Real-Time Visual Simulation (Pygame)
-
-Launch the interactive Pygame visualizer:
+### 2D Real-Time Visual Simulation (Pygame)
 
 ```bash
 python visual_sim.py
+python visual_sim.py --pattern circle --no-fuzzy
 ```
 
-#### In-Simulation Controls
+### 3D Real-Time Visual Simulation (OpenGL) ⭐ NEW
 
-| Key | Action |
-|-----|--------|
-| `SPACE` | Pause / Resume |
-| `F` | Toggle Fuzzy Logic ↔ PN guidance |
-| `+` / `-` | Speed up / slow down simulation |
-| `R` | Restart simulation |
-| `G` | Toggle grid |
-| `T` | Toggle flight trails |
-| `Arrow Keys` | Pan camera |
-| `Mouse Wheel` | Zoom in / out |
-| `ESC` | Quit |
-
-#### Visual Sim Options
+Full 3D rendering with 6DOF dynamics, motor mixing, and attitude controller:
 
 ```bash
-python visual_sim.py --pattern circle   # Target pattern
-python visual_sim.py --no-fuzzy         # Start with PN guidance
-python visual_sim.py --fast             # Fast target (10 m/s)
+python visual_sim_3d.py
+python visual_sim_3d.py --pattern evasive
+python visual_sim_3d.py --config my_drone.json   # Custom engine config
 ```
+
+#### Controls (Both 2D and 3D)
+
+| Key | 2D Sim | 3D Sim |
+|-----|--------|--------|
+| `SPACE` | Pause / Resume | Pause / Resume |
+| `F` | Toggle Fuzzy ↔ PN | Toggle Fuzzy ↔ PN |
+| `+` / `-` | Speed up / slow down | Speed up / slow down |
+| `R` | Restart | Restart |
+| `G` | Toggle grid | Toggle grid |
+| `T` | Toggle trails | Toggle trails |
+| `Arrow Keys` | Pan camera | — |
+| `Mouse Drag` | — | Orbit camera |
+| `Scroll` | Zoom | Zoom |
+| `C` | — | Toggle chase / orbit camera |
+| `ESC` | Quit | Quit |
+
+#### Engine Configuration via JSON
+
+Create a JSON file to override any `DroneConfig` parameter:
+
+```json
+{
+    "mass": 2.0,
+    "max_speed": 25.0,
+    "max_thrust_per_motor": 10.0,
+    "nav_constant": 5.0,
+    "kill_radius": 3.0,
+    "attitude_ctrl": {
+        "roll_kp": 8.0,
+        "pitch_kp": 8.0
+    }
+}
+```
+
+Then: `python visual_sim_3d.py --config my_drone.json`
 
 ### Batch Testing
 
@@ -317,33 +370,29 @@ Intercept Success Rate: 100%
 
 ## Configuration
 
-All simulation parameters are configurable via the `config` dictionary passed to `DogfightSimulation` or `VisualDogfightSimulation`:
+All parameters are centralized in `DroneConfig` (see `src/engine_config.py`).
+You can override any parameter via a JSON config file or a Python dict:
 
 ```python
-config = {
-    # Timing
-    'dt': 0.05,               # Time step (seconds) — 20 Hz loop
-    'max_time': 120.0,         # Maximum simulation duration (seconds)
+from src.engine_config import DroneConfig
 
-    # Blue Team (Hunter)
-    'blue_start': [0, 0, 0],   # Start position [N, E, D] in meters (NED)
-    'blue_max_speed': 15.0,    # Max horizontal speed (m/s)
+# View all configurable parameters
+cfg = DroneConfig.default_blue()
+print(cfg.summary())
 
-    # Red Team (Target)
-    'red_start': [80, 30, -20],# Start position [N, E, D]
-    'target_pattern': 'figure8',# Flight pattern
-    'red_speed': 6.0,          # Target speed (m/s)
-    'pattern_radius': 40.0,    # Maneuver radius (m)
-    'target_altitude': 20.0,   # Flight altitude AGL (m)
+# Override specific parameters
+cfg = DroneConfig.from_dict({
+    'mass': 2.0,               # kg
+    'max_speed': 25.0,         # m/s
+    'max_thrust_per_motor': 10.0,  # N
+    'drag_coefficient': 0.35,
+    'nav_constant': 5.0,
+    'kill_radius': 3.0,
+    'attitude_ctrl': {'roll_kp': 8.0},
+})
 
-    # Guidance
-    'nav_constant': 4.0,       # PN gain N (typical: 3–5)
-    'pursuit_speed': 12.0,     # Base forward speed (m/s)
-    'use_fuzzy': True,         # Enable fuzzy logic controller (visual sim)
-
-    # Camera
-    'target_width': 1.0,       # Known target physical width (m)
-}
+# Or load from JSON
+cfg = DroneConfig.from_json('my_drone.json')
 ```
 
 ### Key Parameters
@@ -380,29 +429,30 @@ The `matlab/` directory contains an equivalent MATLAB/Simulink implementation us
 
 ```
 drone dogfight/
-├── main.py                  # Headless simulation entry point (Matplotlib)
-├── visual_sim.py            # Real-time visual simulation entry point (Pygame)
-├── results.png              # Sample output plot
+├── main.py                      # Headless simulation (Matplotlib plots)
+├── visual_sim.py                # 2D visual simulation entry point
+├── visual_sim_3d.py             # 3D visual simulation entry point ⭐ NEW
+├── requirements.txt             # Python dependencies
 ├── src/
 │   ├── __init__.py
-│   ├── simulation.py        # Core simulation engine (OODA loop)
-│   ├── drone_dynamics.py    # Blue drone physics + Red target patterns
-│   ├── fsm.py               # 7-state Finite State Machine
-│   ├── camera_model.py      # Pinhole camera + range estimation
-│   ├── kalman_filter.py     # 3D linear Kalman filter
-│   ├── guidance.py          # PP, PN, Augmented PN guidance
-│   ├── fuzzy_logic.py       # Mamdani fuzzy inference controller
-│   ├── visual_servoing.py   # IBVS (image-based visual servoing)
-│   ├── pid_controller.py    # PID with anti-windup + derivative filter
-│   ├── utils.py             # Math utilities (transforms, LOS, etc.)
-│   └── visual_simulation.py # Pygame real-time renderer (676 lines)
-├── matlab/                  # MATLAB reference implementation
-│   ├── run_dogfight.m
-│   ├── KalmanFilter3D.m
-│   ├── PIDController.m
-│   ├── proportional_navigation.m
-│   └── ...
-└── env/                     # Python virtual environment
+│   ├── engine_config.py         # Centralized DroneConfig dataclass ⭐ NEW
+│   ├── drone_dynamics_6dof.py   # 6DOF rigid-body dynamics ⭐ NEW
+│   ├── drone_dynamics.py        # Legacy 3DOF dynamics + Red target
+│   ├── simulation.py            # Core simulation engine (OODA loop)
+│   ├── fsm.py                   # 7-state Finite State Machine
+│   ├── camera_model.py          # Pinhole camera + range estimation
+│   ├── kalman_filter.py         # 3D linear Kalman filter
+│   ├── guidance.py              # PP, PN, Augmented PN guidance
+│   ├── fuzzy_logic.py           # Mamdani fuzzy inference controller
+│   ├── visual_servoing.py       # IBVS visual servoing
+│   ├── pid_controller.py        # PID with anti-windup
+│   ├── defaults.py              # Default constants
+│   ├── utils.py                 # Math utilities
+│   ├── flight_logger.py         # CSV + JSON flight data logger
+│   ├── visual_simulation.py     # 2D Pygame renderer
+│   └── visual_simulation_3d.py  # 3D OpenGL renderer ⭐ NEW
+├── matlab/                      # MATLAB reference implementation
+└── env/                         # Python virtual environment
 ```
 
 ---

@@ -11,8 +11,8 @@ We model the "outer loop" dynamics relevant to the dogfight.
 """
 
 import numpy as np
-from .utils import wrap_angle, body_to_inertial
-from . import defaults as D
+from ..utils import wrap_angle, body_to_inertial
+from .. import defaults as D
 
 
 class DroneDynamics:

@@ -36,7 +36,7 @@ SPEED_CAP_MULTIPLIER = 2.0     # max_speed = pursuit_speed * this
 TACTICAL_ALTITUDE = 20.0        # Takeoff target altitude (m)
 SEARCH_YAW_RATE = np.radians(60)   # Search scan rate (rad/s)
 TARGET_LOST_TIMEOUT = 1.0       # Seconds before TRACK→SEARCH
-KILL_RADIUS = 5.0               # Intercept trigger distance (m)
+KILL_RADIUS = 10.0              # Intercept trigger distance (m) — accounts for proximity fuse
 ENGAGE_DURATION = 5.0           # Seconds to sustain ENGAGE state
 PERSISTENCE_FRAMES = 2          # Consecutive detections to confirm
 GEOFENCE_RADIUS = 500.0         # Geofence (m)
@@ -72,7 +72,31 @@ FUZZY_MAX_SPEED = BLUE_MAX_SPEED   # Uses same max as dynamics
 FUZZY_MAX_YAW_RATE = np.radians(90)  # ~1.57 rad/s
 
 # ──────────────────────────────────────────────────
+#  Omnidirectional Sensor (GPS-Denied radar/lidar)
+# ──────────────────────────────────────────────────
+SENSOR_RANGE = 200.0            # Max detection range (m)
+SENSOR_NOISE_POS = 2.0          # Position noise std dev (m)
+SENSOR_NOISE_VEL = 1.0          # Velocity noise std dev (m/s)
+
+# ──────────────────────────────────────────────────
 #  Simulation
 # ──────────────────────────────────────────────────
 SIM_DT = 0.05                   # 20 Hz loop rate
 SIM_MAX_TIME = 90.0             # Max simulation time (s)
+
+# ──────────────────────────────────────────────────
+#  Engine / Airframe Physical Parameters
+# ──────────────────────────────────────────────────
+DRONE_MASS = 1.5                # kg
+ARM_LENGTH = 0.25               # m (motor-to-center)
+INERTIA_XX = 0.0347             # kg·m²
+INERTIA_YY = 0.0347             # kg·m²
+INERTIA_ZZ = 0.0617             # kg·m²
+NUM_MOTORS = 4
+MAX_THRUST_PER_MOTOR = 8.0      # N per motor
+MOTOR_TAU = 0.05                # Motor spin-up time constant (s)
+DRAG_CD = 0.47                  # Drag coefficient
+FRONTAL_AREA = 0.04             # m²
+AIR_DENSITY = 1.225             # kg/m³ (sea level ISA)
+GRAVITY = 9.81                  # m/s²
+MAX_TILT_ANGLE = np.radians(45) # Max roll/pitch (rad)

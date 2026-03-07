@@ -80,6 +80,7 @@ class FlightLogger:
         self._state_durations: dict[str, float] = {}
         self._prev_state: str | None = None
         self._prev_state_start: float = 0.0
+        self._last_sim_time: float = 0.0
         self._min_range = float("inf")
         self._min_range_time = 0.0
 
@@ -142,6 +143,8 @@ class FlightLogger:
             self._prev_state = fsm_state
             self._prev_state_start = sim_time
 
+        self._last_sim_time = sim_time
+
         # Track min range
         if rng < self._min_range:
             self._min_range = rng
@@ -194,9 +197,9 @@ class FlightLogger:
         """
         # Close last state duration
         if self._prev_state is not None:
-            # use last logged time approximation
+            dur = self._last_sim_time - self._prev_state_start
             self._state_durations[self._prev_state] = (
-                self._state_durations.get(self._prev_state, 0.0)
+                self._state_durations.get(self._prev_state, 0.0) + dur
             )
 
         # Flush telemetry

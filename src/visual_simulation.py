@@ -20,17 +20,14 @@ import os
 import math
 import numpy as np
 import pygame
+from collections import deque
 
 # Ensure project root is on the path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from src.drone_dynamics import DroneDynamics, TargetDrone
+from src.dynamics import DroneDynamics, TargetDrone
 from src.fsm import DogfightFSM, DroneState
-from src.camera_model import CameraModel
-from src.kalman_filter import KalmanFilter3D
-from src.guidance import ProportionalNavigation, PurePursuitGuidance, AugmentedProportionalNavigation
-from src.visual_servoing import VisualServoController
-from src.fuzzy_logic import FuzzyDefenderController
+from src.apex import APEXController, APEXConfig, OmniSensor
 from src.flight_logger import FlightLogger
 from src import defaults as D
 from src.utils import (compute_range, body_to_inertial, inertial_to_body,
@@ -124,29 +121,19 @@ class VisualDogfightSimulation:
 
         # ── Subsystems ──
         self.fsm = DogfightFSM(cfg.get('fsm_config', {}))
-        self.camera = CameraModel(
-            target_physical_width=cfg.get('target_width', 1.0)
-        )
-        self.kalman = KalmanFilter3D(dt=self.dt)
-        self.pn = AugmentedProportionalNavigation(
-            nav_constant=cfg.get('nav_constant', D.NAV_CONSTANT),
-            pursuit_speed=cfg.get('pursuit_speed', D.PURSUIT_SPEED)
-        )
-        self.pp = PurePursuitGuidance(
-            pursuit_speed=cfg.get('pursuit_speed', D.PURSUIT_SPEED)
-        )
-        self.ibvs = VisualServoController()
-        self.fuzzy = FuzzyDefenderController(
-            max_speed=cfg.get('blue_max_speed', D.FUZZY_MAX_SPEED)
-        )
+        self.sensor = OmniSensor()
+
+        # ── APEX: THE central intercept algorithm ──
+        self.apex = APEXController(config=APEXConfig())
+        self.use_fuzzy = False  # Fuzzy disabled — APEX handles everything
 
         # Geofence
         self.geofence_radius = cfg.get('geofence_radius', 200.0)
 
         # Trails (store world positions)
-        self.blue_trail: list[tuple[float, float]] = []
-        self.red_trail:  list[tuple[float, float]] = []
         self.trail_max = 2000
+        self.blue_trail: deque[tuple[float, float]] = deque(maxlen=self.trail_max)
+        self.red_trail:  deque[tuple[float, float]] = deque(maxlen=self.trail_max)
 
         # State tracking
         self.intercept_achieved = False
@@ -176,116 +163,50 @@ class VisualDogfightSimulation:
     # ──────────────────────────────────────────
 
     def _step(self):
-        """One OODA-loop iteration — reuses existing subsystems."""
+        """One OODA-loop iteration — APEX centralized guidance."""
 
-        # ── OBSERVE ──
-        rel_body = self.blue.get_body_frame_relative(self.red.position)
-        detection = self.camera.project_to_image(rel_body)
-
-        # ── ORIENT (Kalman) ──
-        if detection['visible']:
-            est_range = detection['range_est']
-            los_dir = rel_body / np.linalg.norm(rel_body)
-            est_body = los_dir * est_range
-            est_inertial = self.blue.position + body_to_inertial(est_body, self.blue.yaw)
-            if not self.kalman.initialized:
-                self.kalman.initialize(est_inertial)
-            else:
-                self.kalman.predict(self.dt)
-                self.kalman.update(est_inertial)
-        else:
-            if self.kalman.initialized:
-                self.kalman.predict(self.dt)
+        # ── OBSERVE — Omnidirectional sensor (GPS-denied) ──
+        det = self.sensor.detect(
+            self.blue.position, self.blue.velocity,
+            self.red.position, self.red.velocity, self.dt
+        )
 
         # ── DECIDE (FSM) ──
         true_range = compute_range(self.blue.position, self.red.position)
         sensor_data = {
             'altitude': self.blue.altitude,
             'position': self.blue.position,
-            'target_visible': detection['visible'],
-            'target_range': detection.get('range_est', float('inf')) if detection['visible'] else float('inf'),
-            'target_confidence': 0.85 if detection['visible'] else 0.0,
+            'target_visible': det['detected'],
+            'target_range': det['range'] if det['detected'] else float('inf'),
+            'target_confidence': det['confidence'],
             'battery_percent': 80.0,
             'distance_from_home': self.blue.distance_from_home,
             'arm_command': True,
         }
         action = self.fsm.update(self.dt, sensor_data)
 
-        # ── ACT ──
-        cmd_vx, cmd_vy, cmd_vz, cmd_yaw = 0.0, 0.0, 0.0, 0.0
+        # ── ACT — APEX central algorithm ──
+        if det['detected']:
+            target_pos = det['target_pos']
+            target_vel = det['target_vel']
+        else:
+            target_pos = self.red.position
+            target_vel = self.red.velocity
 
-        if action['mode'] == 'takeoff':
-            cmd_vz = action['vz']
+        apex_cmd = self.apex.compute(
+            blue_pos=self.blue.position,
+            blue_vel=self.blue.velocity,
+            blue_yaw=self.blue.yaw,
+            target_pos=target_pos,
+            target_vel=target_vel,
+            dt=self.dt,
+            fsm_state=action['mode'],
+        )
 
-        elif action['mode'] == 'search':
-            cmd_yaw = action['yaw_rate']
-
-        elif action['mode'] in ('track', 'engage'):
-            if self.kalman.initialized and not self.kalman.is_track_lost:
-                target_pos = self.kalman.position
-                target_vel = self.kalman.velocity
-
-                # ── PN computes the intercept velocity vector (lead-angle) ──
-                vel_cmd = self.pn.compute(
-                    self.blue.position, self.blue.velocity,
-                    target_pos, target_vel, self.dt
-                )
-
-                if self.use_fuzzy:
-                    # ── FUZZY modulates the speed magnitude ──
-                    rng = compute_range(self.blue.position, target_pos)
-                    closing = compute_closing_velocity(
-                        self.blue.position, self.blue.velocity,
-                        target_pos, target_vel
-                    )
-                    los = compute_los_angle(self.blue.position, target_pos)
-                    bearing_err = wrap_angle(los - self.blue.yaw)
-                    fz = self.fuzzy.compute(rng, closing, bearing_err)
-
-                    # Scale PN direction by fuzzy speed
-                    pn_speed = np.linalg.norm(vel_cmd)
-                    if pn_speed > 1e-6:
-                        vel_cmd = (vel_cmd / pn_speed) * fz['speed']
-
-                vel_body = inertial_to_body(vel_cmd, self.blue.yaw)
-                cmd_vx, cmd_vy, cmd_vz = vel_body
-
-                # Yaw control: IBVS if target visible, else point at Kalman estimate
-                if detection['visible']:
-                    ibvs_cmd = self.ibvs.compute(detection, self.dt)
-                    cmd_yaw = ibvs_cmd['yaw_rate']
-                else:
-                    target_dir = target_pos - self.blue.position
-                    desired = np.arctan2(target_dir[1], target_dir[0])
-                    cmd_yaw = np.clip(wrap_angle(desired - self.blue.yaw) * 2.0,
-                                      -np.radians(60), np.radians(60))
-            else:
-                # Track lost — fly toward last known position while scanning
-                if self.kalman.initialized:
-                    last_pos = self.kalman.position
-                    direction = last_pos - self.blue.position
-                    dist = np.linalg.norm(direction)
-                    if dist > 1.0:
-                        vel_cmd = (direction / dist) * D.PURSUIT_SPEED
-                        vel_body = inertial_to_body(vel_cmd, self.blue.yaw)
-                        cmd_vx, cmd_vy, cmd_vz = vel_body
-                        desired = np.arctan2(direction[1], direction[0])
-                        cmd_yaw = np.clip(wrap_angle(desired - self.blue.yaw) * 2.0,
-                                          -np.radians(60), np.radians(60))
-                    else:
-                        cmd_yaw = self.fsm.search_yaw_rate
-                        cmd_vx = D.PURSUIT_SPEED * 0.5
-                else:
-                    cmd_yaw = self.fsm.search_yaw_rate
-                    cmd_vx = D.PURSUIT_SPEED * 0.5
-
-        elif action['mode'] == 'rtl':
-            direction = self.blue.home_position - self.blue.position
-            dist = np.linalg.norm(direction)
-            if dist > 1.0:
-                vel_cmd = (direction / dist) * 5.0
-                vel_body = inertial_to_body(vel_cmd, self.blue.yaw)
-                cmd_vx, cmd_vy, cmd_vz = vel_body
+        cmd_vx = apex_cmd['vx']
+        cmd_vy = apex_cmd['vy']
+        cmd_vz = apex_cmd['vz']
+        cmd_yaw = apex_cmd['yaw_rate']
 
         self.blue.update(self.dt, cmd_vx, cmd_vy, cmd_vz, cmd_yaw)
         self.red.update(self.dt)
@@ -293,36 +214,28 @@ class VisualDogfightSimulation:
         # ── Record trails ──
         self.blue_trail.append((self.blue.position[0], self.blue.position[1]))
         self.red_trail.append((self.red.position[0], self.red.position[1]))
-        if len(self.blue_trail) > self.trail_max:
-            self.blue_trail.pop(0)
-        if len(self.red_trail) > self.trail_max:
-            self.red_trail.pop(0)
 
-        # ── Intercept check (allow multiple with cooldown) ──
+        # ── Intercept check ──
         rng = compute_range(self.blue.position, self.red.position)
         if rng < self.min_range:
             self.min_range = rng
 
-        intercept_cooldown = getattr(self, '_intercept_cooldown', 0.0)
-        if rng < self.fsm.kill_radius and intercept_cooldown <= 0.0:
+        if rng < self.fsm.kill_radius and self._intercept_cooldown <= 0.0:
             if not self.intercept_achieved:
                 self.intercept_achieved = True
                 self.intercept_time = self.time
-            self._intercept_cooldown = 10.0  # 10s cooldown between logged intercepts
+            self._intercept_cooldown = 10.0
             self.logger.log_intercept(
                 self.time, rng, self.blue.position, self.red.position
             )
-        # Decrement cooldown
-        if intercept_cooldown > 0.0:
-            self._intercept_cooldown = intercept_cooldown - self.dt
+        if self._intercept_cooldown > 0.0:
+            self._intercept_cooldown -= self.dt
 
-        # ── Flight Logger tick ──
-        guidance_mode = 'fuzzy' if self.use_fuzzy else action['mode']
+        # ── Flight Logger ──
         closing = compute_closing_velocity(
             self.blue.position, self.blue.velocity,
             self.red.position, self.red.velocity
         )
-        kalman_pos = self.kalman.position if self.kalman.initialized else None
         self.logger.log_tick(
             sim_time=self.time,
             blue_pos=self.blue.position, blue_vel=self.blue.velocity,
@@ -330,12 +243,13 @@ class VisualDogfightSimulation:
             blue_altitude=self.blue.altitude,
             red_pos=self.red.position, red_vel=self.red.velocity,
             rng=rng, fsm_state=self.fsm.state.name,
-            guidance_mode=guidance_mode,
+            guidance_mode=f'apex_{apex_cmd["mode"]}',
             cmd_vx=cmd_vx, cmd_vy=cmd_vy, cmd_vz=cmd_vz,
             cmd_yaw_rate=cmd_yaw,
-            target_visible=detection['visible'],
-            target_range_est=detection.get('range_est', 0.0),
-            kalman_pos=kalman_pos, closing_velocity=closing,
+            target_visible=det['detected'],
+            target_range_est=det['range'],
+            kalman_pos=target_pos if det['detected'] else None,
+            closing_velocity=closing,
         )
 
         self.time += self.dt
@@ -684,7 +598,7 @@ class VisualDogfightSimulation:
 
             # ── Simulation steps ──
             if not self.paused and self.time < self.max_time and self.fsm.state != DroneState.COMPLETE:
-                steps_per_frame = max(1, int(self.sim_speed * self.dt * self.fps))
+                steps_per_frame = max(1, int(self.sim_speed))
                 for _ in range(steps_per_frame):
                     self._step()
                     if self.fsm.state == DroneState.COMPLETE or self.time >= self.max_time:
