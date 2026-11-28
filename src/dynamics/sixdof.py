@@ -18,6 +18,7 @@ Reference: Section 5 — Drone Dynamics Model
 """
 
 import numpy as np
+from ..models.drone_base import BasePursuerDrone
 from ..utils import wrap_angle, body_to_inertial, rotation_matrix_z
 from ..engine_config import DroneConfig
 from .. import defaults as D
@@ -157,43 +158,39 @@ class AttitudeController:
         self._alt_prev_err = 0.0
 
 
-class DroneDynamics6DOF:
+class DroneDynamics6DOF(BasePursuerDrone):
     """
-    Full 6DOF rigid-body quadrotor dynamics.
+    Full 6DOF rigid-body quadrotor dynamics (derives from `BasePursuerDrone`).
 
     State vector: [x, y, z, vx, vy, vz, roll, pitch, yaw, p, q, r]
 
     Pipeline:
-      1. Outer loop sends velocity commands (vx, vy, vz body-frame, yaw_rate)
-      2. Velocity commands → desired roll/pitch angles (tilt-to-translate)
-      3. Attitude controller → torques + thrust
-      4. Motor mixer → individual motor thrusts
-      5. Rigid-body integration → new state
-
-    This models the FULL control chain so we can validate that
-    the algorithm works end-to-end.
+      1. Outer loop sends inertial velocity commands [vN, vE, vD] + yaw_rate
+      2. Velocity errors -> desired roll/pitch angles (tilt-to-translate)
+      3. Attitude controller -> torques + thrust
+      4. Motor mixer -> individual motor thrusts
+      5. Rigid-body integration -> new state
     """
 
     def __init__(self, config: DroneConfig = None,
                  initial_pos: np.ndarray = None,
                  initial_yaw: float = 0.0):
-        """
-        Args:
-            config: Full drone configuration. Uses default_blue() if None.
-            initial_pos: [x, y, z] in NED (z negative = altitude)
-            initial_yaw: Initial heading in radians
-        """
         self.cfg = config or DroneConfig.default_blue()
-
-        # ── Position & velocity (NED inertial) ──
-        self.position = initial_pos.copy() if initial_pos is not None \
+        init_p = initial_pos.copy() if initial_pos is not None \
             else np.array([0.0, 0.0, -20.0])
-        self.velocity = np.zeros(3)
+
+        super().__init__(
+            initial_pos=init_p,
+            initial_yaw=initial_yaw,
+            max_speed=self.cfg.max_speed,
+            max_climb_rate=self.cfg.max_climb_rate,
+            max_yaw_rate=self.cfg.max_yaw_rate,
+            min_altitude=5.0,
+        )
 
         # ── Attitude (Euler angles, rad) ──
         self.roll = 0.0
         self.pitch = 0.0
-        self.yaw = initial_yaw
 
         # ── Angular rates (body frame, rad/s) ──
         self.p = 0.0  # roll rate
@@ -210,11 +207,6 @@ class DroneDynamics6DOF:
 
         # ── Velocity command lag (outer loop response) ──
         self._vel_cmd_filtered = np.zeros(3)
-
-        # ── Telemetry ──
-        self.altitude = -self.position[2]
-        self.speed = 0.0
-        self.home_position = self.position.copy()
 
         # ── Diagnostics ──
         self.total_thrust = self.cfg.mass * GRAVITY
@@ -383,40 +375,21 @@ class DroneDynamics6DOF:
         self.velocity += accel * dt
         self.position += self.velocity * dt
 
-        # ━━━ Step 11: Enforce constraints ━━━
-        # Speed limits
-        horiz_speed = np.linalg.norm(self.velocity[:2])
-        if horiz_speed > self.cfg.max_speed:
-            self.velocity[:2] *= self.cfg.max_speed / horiz_speed
-        self.velocity[2] = np.clip(self.velocity[2],
-                                   -self.cfg.max_climb_rate,
-                                   self.cfg.max_climb_rate)
-
-        # Minimum altitude floor (5m AGL) — prevents ground collision
-        MIN_ALT = 5.0  # meters AGL
-        current_alt = -self.position[2]
-        if current_alt < MIN_ALT:
-            # Force climb: override vertical velocity
-            climb_urgency = max(0, (MIN_ALT - current_alt) / MIN_ALT)
-            self.velocity[2] = min(self.velocity[2],
-                                   -self.cfg.max_climb_rate * climb_urgency)
-            # Dampen aggressive attitudes near ground
+        # ━━━ Step 11: Enforce shared base constraints ━━━
+        self._clamp_inertial_velocity()
+        on_ground_before = self.position[2] + 1e-9 >= 0.0
+        climb_urgency = self._enforce_altitude_and_ground(airborne_only=False)
+        if climb_urgency > 0.0:
             self.roll *= (1.0 - 0.5 * climb_urgency)
             self.pitch *= (1.0 - 0.5 * climb_urgency)
-
-        # Ground constraint (hard floor at z=0)
-        if self.position[2] > 0:
-            self.position[2] = 0
-            self.velocity[2] = min(self.velocity[2], 0)
-            # Reset attitude on ground
+        if self.position[2] >= 0.0 and not on_ground_before:
             self.roll *= 0.9
             self.pitch *= 0.9
             self.p *= 0.5
             self.q *= 0.5
 
-        # ━━━ Step 12: Update telemetry ━━━
-        self.altitude = -self.position[2]
-        self.speed = np.linalg.norm(self.velocity)
+        # ━━━ Step 12: Update shared telemetry ━━━
+        self._sync_telemetry()
 
     def _get_body_velocity(self) -> np.ndarray:
         """Get velocity in body frame."""

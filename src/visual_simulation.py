@@ -27,7 +27,11 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.dynamics import DroneDynamics, TargetDrone
 from src.fsm import DogfightFSM, DroneState
-from src.vedic import VEDICController, VEDICConfig, OmniSensor
+from src.guidance_factory import (
+    create_guidance_controller,
+    create_sensor,
+    normalize_algorithm_name,
+)
 from src.flight_logger import FlightLogger
 from src import defaults as D
 from src.utils import (compute_range, body_to_inertial, inertial_to_body,
@@ -119,13 +123,18 @@ class VisualDogfightSimulation:
             altitude=cfg.get('target_altitude', 20.0)
         )
 
-        # ── Subsystems ──
+        # ── Subsystems (shared FSM + OmniSensor + modular VEDIC / VEDIC-X) ──
+        self.algorithm = normalize_algorithm_name(cfg.get('algorithm', 'vedic_x'))
+        self.target_pattern = cfg.get('target_pattern', 'figure8')
+        self.red_speed_cfg = cfg.get('red_speed', 6.0)
         self.fsm = DogfightFSM(cfg.get('fsm_config', {}))
-        self.sensor = OmniSensor()
-
-        # ── VEDIC: THE central intercept algorithm ──
-        self.vedic = VEDICController(config=VEDICConfig())
-        self.use_fuzzy = False  # Fuzzy disabled — VEDIC handles everything
+        self._controllers = {
+            'vedic': create_guidance_controller('vedic'),
+            'vedic_x': create_guidance_controller('vedic_x'),
+        }
+        self.vedic = self._controllers[self.algorithm]
+        self.sensor = create_sensor(self.algorithm, controller=self.vedic)
+        self.use_fuzzy = (self.algorithm == 'vedic_x')
 
         # Geofence
         self.geofence_radius = cfg.get('geofence_radius', 200.0)
@@ -185,13 +194,16 @@ class VisualDogfightSimulation:
         }
         action = self.fsm.update(self.dt, sensor_data)
 
-        # ── ACT — VEDIC central algorithm ──
+        # ── ACT — Modular VEDIC / VEDIC-X controller ──
         if det['detected']:
             target_pos = det['target_pos']
             target_vel = det['target_vel']
-        else:
+        elif self.algorithm == 'vedic':
             target_pos = self.red.position
             target_vel = self.red.velocity
+        else:
+            target_pos = None
+            target_vel = None
 
         vedic_cmd = self.vedic.compute(
             blue_pos=self.blue.position,
@@ -201,6 +213,9 @@ class VisualDogfightSimulation:
             target_vel=target_vel,
             dt=self.dt,
             fsm_state=action['mode'],
+            target_detected=det['detected'],
+            sigma_pos=det.get('sigma_pos', None),
+            home_pos=self.blue.home_position,
         )
 
         cmd_vx = vedic_cmd['vx']
@@ -209,7 +224,7 @@ class VisualDogfightSimulation:
         cmd_yaw = vedic_cmd['yaw_rate']
 
         self.blue.update(self.dt, cmd_vx, cmd_vy, cmd_vz, cmd_yaw)
-        self.red.update(self.dt)
+        self.red.update(self.dt, pursuer_pos=self.blue.position)
 
         # ── Record trails ──
         self.blue_trail.append((self.blue.position[0], self.blue.position[1]))
@@ -468,11 +483,12 @@ class VisualDogfightSimulation:
         pygame.draw.line(surface, HUD_BORDER, (x, y), (x + panel_w - 20, y), 1)
         y += 6
 
+        algo_disp = 'VEDIC-X (T-AES)' if self.algorithm == 'vedic_x' else 'VEDIC (SPACE)'
         lines = [
             (f"Time:      {self.time:.1f}s", WHITE),
             (f"Sim Speed: {self.sim_speed:.1f}x", SOFT_WHITE),
             (f"State:     {state_name}", self._state_color(state_name)),
-            (f"Guidance:  {'FUZZY' if self.use_fuzzy else 'PN'}", MAGENTA if self.use_fuzzy else CYAN),
+            (f"Guidance:  {algo_disp}", GREEN if self.algorithm == 'vedic_x' else CYAN),
             (f"Range:     {rng:.1f} m", self._range_color(rng)),
             (f"Blue Spd:  {self.blue.speed:.1f} m/s", BLUE_BRIGHT),
             (f"Blue Alt:  {self.blue.altitude:.1f} m", BLUE_BRIGHT),
@@ -490,7 +506,7 @@ class VisualDogfightSimulation:
 
         # Controls hint at bottom
         hint_y = self.screen_h - 28
-        hint = font.render("[SPACE] Pause  [F] Toggle Fuzzy/PN  [R] Reset  [+/-] Speed  [ESC] Quit", True, SOFT_WHITE)
+        hint = font.render("[SPACE] Pause  [V/F] Toggle VEDIC/VEDIC-X  [R] Reset  [+/-] Speed  [ESC] Quit", True, SOFT_WHITE)
         surface.blit(hint, (10, hint_y))
 
         # Paused overlay
@@ -536,10 +552,18 @@ class VisualDogfightSimulation:
     #  Main loop
     # ──────────────────────────────────────────
 
+    def toggle_algorithm(self):
+        """Hot-swap live between VEDIC (SPACE 2026) and VEDIC-X (T-AES)."""
+        self.algorithm = 'vedic' if self.algorithm == 'vedic_x' else 'vedic_x'
+        self.vedic = self._controllers[self.algorithm]
+        self.use_fuzzy = (self.algorithm == 'vedic_x')
+
     def reset(self):
         """Reset simulation to initial state."""
         self.__init__({
-            'use_fuzzy': self.use_fuzzy,
+            'algorithm': self.algorithm,
+            'target_pattern': self.target_pattern,
+            'red_speed': self.red_speed_cfg,
             'screen_width': self.screen_w,
             'screen_height': self.screen_h,
         })
@@ -565,8 +589,8 @@ class VisualDogfightSimulation:
                         running = False
                     elif event.key == pygame.K_SPACE:
                         self.paused = not self.paused
-                    elif event.key == pygame.K_f:
-                        self.use_fuzzy = not self.use_fuzzy
+                    elif event.key in (pygame.K_f, pygame.K_v):
+                        self.toggle_algorithm()
                     elif event.key in (pygame.K_PLUS, pygame.K_EQUALS, pygame.K_KP_PLUS):
                         self.sim_speed = min(10.0, self.sim_speed * 1.5)
                     elif event.key in (pygame.K_MINUS, pygame.K_KP_MINUS):

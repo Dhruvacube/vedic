@@ -1,60 +1,53 @@
 #!/usr/bin/env python
 """
-Visual Drone Dogfight Simulation — Entry Point
+2D Real-Time Visual Multirotor Pursuit Simulation — Entry Point.
 
-Launch a real-time Pygame visual simulation of the Blue (defender)
-vs Red (target) drone engagement with Fuzzy Logic / PN guidance toggle.
+Supports live hot-swapping between:
+  - `vedic`   : Original IEEE SPACE 2026 conference controller (`src.vedic`)
+  - `vedic_x` : Extended IEEE T-AES journal controller (`src.vedic_x`, default)
 
 Usage:
-    python visual_sim.py [--pattern <pattern>] [--no-fuzzy]
-
-Controls:
-    SPACE       Pause / Resume
-    F           Toggle Fuzzy Logic / PN guidance
-    +/-         Speed up / slow down simulation
-    R           Restart
-    G           Toggle grid
-    T           Toggle trails
-    Arrow keys  Pan camera
-    Mouse wheel Zoom in / out
-    ESC         Quit
+    python visual_sim.py [--algo vedic_x|vedic] [--pattern <pattern>] [--fast]
 """
 
-import sys
 import os
+import sys
 
-# Ensure project root is importable
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from src.visual_simulation import VisualDogfightSimulation
 
 
 def main():
-    # Simple CLI arg parsing
-    config = {}
+    config = {"algorithm": "vedic_x"}
 
-    if '--no-fuzzy' in sys.argv:
-        config['use_fuzzy'] = False
-
-    if '--pattern' in sys.argv:
-        idx = sys.argv.index('--pattern')
+    if "--algo" in sys.argv:
+        idx = sys.argv.index("--algo")
         if idx + 1 < len(sys.argv):
-            config['target_pattern'] = sys.argv[idx + 1]
+            config["algorithm"] = sys.argv[idx + 1]
+    elif "--vedic" in sys.argv or "--no-fuzzy" in sys.argv:
+        config["algorithm"] = "vedic"
 
-    if '--fast' in sys.argv:
-        config['red_speed'] = 10.0
+    if "--pattern" in sys.argv:
+        idx = sys.argv.index("--pattern")
+        if idx + 1 < len(sys.argv):
+            config["target_pattern"] = sys.argv[idx + 1]
 
-    print("=" * 55)
-    print("  AUTONOMOUS DRONE DOGFIGHT — VISUAL SIMULATION")
-    print("=" * 55)
-    print(f"  Guidance:  {'Fuzzy Logic' if config.get('use_fuzzy', True) else 'Proportional Navigation'}")
+    if "--fast" in sys.argv:
+        config["red_speed"] = 10.0
+
+    algo_label = "VEDIC-X (IEEE T-AES)" if config["algorithm"] == "vedic_x" else "VEDIC (IEEE SPACE 2026)"
+    print("=" * 60)
+    print("  AUTONOMOUS MULTIROTOR PURSUIT — 2D VISUAL SIMULATION")
+    print("=" * 60)
+    print(f"  Guidance:  {algo_label}")
     print(f"  Pattern:   {config.get('target_pattern', 'figure8')}")
-    print(f"  Press F in-sim to toggle between Fuzzy and PN")
-    print("=" * 55)
+    print("  Press V or F in-sim to toggle live between VEDIC and VEDIC-X")
+    print("=" * 60)
 
     sim = VisualDogfightSimulation(config)
     sim.run()
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()
